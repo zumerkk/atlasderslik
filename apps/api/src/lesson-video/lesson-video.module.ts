@@ -6,6 +6,8 @@ import { Video, VideoSchema } from '../education/schemas/video.schema';
 import { User, UserSchema } from '../users/schemas/user.schema';
 import { Grade, GradeSchema } from '../education/schemas/grade.schema';
 import { Subject, SubjectSchema } from '../education/schemas/subject.schema';
+import { Topic, TopicSchema } from '../education/schemas/topic.schema';
+import { Unit, UnitSchema } from '../education/schemas/unit.schema';
 import { StudentEnrollment, StudentEnrollmentSchema } from '../education/schemas/student-enrollment.schema';
 import { TeacherAssignment, TeacherAssignmentSchema } from '../education/schemas/teacher-assignment.schema';
 import { LessonVideoJob, LessonVideoJobSchema, LessonVideoQuota, LessonVideoQuotaSchema } from './lesson-video-job.schema';
@@ -18,6 +20,8 @@ import { LessonVideoController } from './lesson-video.controller';
     { name: User.name, schema: UserSchema },
     { name: Grade.name, schema: GradeSchema },
     { name: Subject.name, schema: SubjectSchema },
+    { name: Topic.name, schema: TopicSchema },
+    { name: Unit.name, schema: UnitSchema },
     { name: StudentEnrollment.name, schema: StudentEnrollmentSchema },
     { name: TeacherAssignment.name, schema: TeacherAssignmentSchema },
     { name: LessonVideoJob.name, schema: LessonVideoJobSchema },

@@ -17,6 +17,8 @@ import { Video, VideoDocument } from '../education/schemas/video.schema';
 import { User, UserDocument } from '../users/schemas/user.schema';
 import { Grade, GradeDocument } from '../education/schemas/grade.schema';
 import { Subject, SubjectDocument } from '../education/schemas/subject.schema';
+import { Topic, TopicDocument } from '../education/schemas/topic.schema';
+import { Unit, UnitDocument } from '../education/schemas/unit.schema';
 import { StudentEnrollment, StudentEnrollmentDocument, enrollmentAccessState } from '../education/schemas/student-enrollment.schema';
 import { TeacherAssignment, TeacherAssignmentDocument } from '../education/schemas/teacher-assignment.schema';
 import { AtlasCurriculumService } from '../atlas-ai/atlas-ai.curriculum.service';
@@ -84,6 +86,8 @@ export class LessonVideoService implements OnModuleInit, OnModuleDestroy {
     private readonly curriculum: AtlasCurriculumService,
     private readonly ai: AiService,
     private readonly config: ConfigService,
+    @InjectModel(Topic.name) private readonly topics: Model<TopicDocument>,
+    @InjectModel(Unit.name) private readonly units: Model<UnitDocument>,
   ) {}
 
   private number(key: string, fallback: number, min: number, max: number) {
@@ -158,8 +162,12 @@ export class LessonVideoService implements OnModuleInit, OnModuleDestroy {
         this.grades.findById(this.id(dto.gradeId)).lean().exec(), this.subjects.findById(this.id(dto.subjectId)).lean().exec(),
       ]);
       if (!grade || !subject || grade.isActive === false || subject.isActive === false || Number(subject.gradeLevel) !== Number(grade.level) || (subject.gradeId && String(subject.gradeId) !== dto.gradeId)) throw new BadRequestException('Ders seçilen sınıfa ait değil.');
-      const scope = await this.curriculum.requireVideoScope(userId, { gradeId: dto.gradeId, gradeLevel: grade.level, subjectId: dto.subjectId, topicId: dto.topicId });
-      if (!scope.outcomes.length) throw new BadRequestException('Bu dersin onaylanmış müfredatı bulunamadı.');
+      // A teacher may store a lesson before its curriculum is reviewed for AI summaries.
+      if (dto.topicId) {
+        const topic = await this.topics.findById(this.id(dto.topicId)).select('unitId').lean().exec();
+        const unit = topic?.unitId ? await this.units.findById(this.id(topic.unitId)).select('subjectId').lean().exec() : null;
+        if (!unit?.subjectId || !this.id(dto.subjectId).equals(unit.subjectId)) throw new BadRequestException('Konu seçilen derse ait değil.');
+      }
       const limits = this.capabilities();
       if (!limits.uploadReady) throw new ServiceUnavailableException('Video işleme altyapısı henüz hazır değil.');
       if (file.size > limits.maxUploadMb * 1024 * 1024) throw new BadRequestException(`Video en fazla ${limits.maxUploadMb} MB olabilir.`);

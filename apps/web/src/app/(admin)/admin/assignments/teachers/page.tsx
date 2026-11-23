@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
@@ -9,10 +9,11 @@ import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Plus, Loader2, CheckCircle, AlertCircle, Trash2, UserCheck } from "lucide-react";
 import { apiGet, apiPost, apiDelete } from "@/lib/api";
+import { isTeachingGrade, isTeachingSubject, teachingSubjectMatches, type TeachingGrade, type TeachingSubject } from "@/lib/teaching-scope";
 
-interface Grade { _id: string; level: number; label?: string; }
-interface Subject { _id: string; name: string; gradeLevel: number; }
-interface Teacher { _id: string; firstName: string; lastName: string; email: string; }
+type Grade = TeachingGrade;
+type Subject = TeachingSubject;
+interface Teacher { _id: string; firstName: string; lastName: string; email: string; isActive?: boolean; }
 interface Assignment {
     _id: string;
     gradeId: { _id: string; level: number; label?: string };
@@ -37,34 +38,33 @@ export default function TeacherAssignmentsPage() {
     const [deleteItem, setDeleteItem] = useState<Assignment | null>(null);
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
-    useEffect(() => { fetchAll(); }, []);
-    useEffect(() => { if (feedback) { const t = setTimeout(() => setFeedback(null), 3000); return () => clearTimeout(t); } }, [feedback]);
-
-    const fetchAll = async () => {
-        try {
-            const [assignRes, gradeRes, subjectRes, usersRes] = await Promise.all([
+    const fetchAll = useCallback(() => {
+        return Promise.all([
                 apiGet("/education/teacher-assignments"),
                 apiGet("/education/grades"),
                 apiGet("/education/subjects/all"),
                 apiGet("/users?role=TEACHER"),
-            ]);
+            ]).then(async ([assignRes, gradeRes, subjectRes, usersRes]) => {
             if (assignRes.ok) setAssignments(await assignRes.json());
-            if (gradeRes.ok) setGrades(await gradeRes.json());
-            if (subjectRes.ok) setSubjects(await subjectRes.json());
-            if (usersRes.ok) setTeachers(await usersRes.json());
-        } catch (error) { console.error(error); }
-        finally { setLoading(false); }
-    };
+            if (gradeRes.ok) { const data: unknown = await gradeRes.json(); setGrades(Array.isArray(data) ? data.filter(isTeachingGrade) : []); }
+            if (subjectRes.ok) { const data: unknown = await subjectRes.json(); setSubjects(Array.isArray(data) ? data.filter(isTeachingSubject) : []); setSelectedSubject(''); }
+            if (usersRes.ok) { const data: unknown = await usersRes.json(); setTeachers(Array.isArray(data) ? data.filter((teacher: Teacher | null): teacher is Teacher => !!teacher && typeof teacher._id === 'string' && teacher.isActive !== false) : []); }
+            }).catch(error => { console.error(error); }).finally(() => { setLoading(false); });
+    }, []);
+    useEffect(() => { void fetchAll(); }, [fetchAll]);
+    useEffect(() => { if (feedback) { const t = setTimeout(() => setFeedback(null), 3000); return () => clearTimeout(t); } }, [feedback]);
 
-    const filteredSubjects = selectedGrade
-        ? subjects.filter(s => {
-            const grade = grades.find(g => g._id === selectedGrade);
-            return grade ? s.gradeLevel === grade.level : false;
-        })
-        : subjects;
+    const selectedClass = grades.find(grade => grade._id === selectedGrade);
+    const filteredSubjects = subjects.filter(subject => teachingSubjectMatches(selectedClass, subject));
+    const validSubject = filteredSubjects.some(subject => subject._id === selectedSubject);
 
     const handleCreate = async () => {
         if (!selectedGrade || !selectedSubject || !selectedTeacher) return;
+        if (!selectedClass || !validSubject || !teachers.some(teacher => teacher._id === selectedTeacher)) {
+            setFeedback({ type: 'error', message: 'Aktif sınıfa ait bir ders ve aktif öğretmen seçin.' });
+            setSelectedSubject('');
+            return;
+        }
         setSubmitting(true); setFeedback(null);
         try {
             const res = await apiPost("/education/teacher-assignments", {
@@ -161,22 +161,22 @@ export default function TeacherAssignmentsPage() {
                     </DialogHeader>
                     <div className="grid gap-4 py-4">
                         <div className="grid gap-2">
-                            <label className="text-sm font-medium">Sınıf</label>
-                            <select className={selectClass} value={selectedGrade} onChange={(e) => { setSelectedGrade(e.target.value); setSelectedSubject(""); }}>
+                            <label htmlFor="assignment-grade" className="text-sm font-medium">Sınıf</label>
+                            <select id="assignment-grade" className={selectClass} value={selectedGrade} onChange={(e) => { setSelectedGrade(e.target.value); setSelectedSubject(""); }}>
                                 <option value="">Sınıf Seçin</option>
                                 {grades.map(g => <option key={g._id} value={g._id}>{g.label || `${g.level}. Sınıf`}</option>)}
                             </select>
                         </div>
                         <div className="grid gap-2">
-                            <label className="text-sm font-medium">Ders</label>
-                            <select className={selectClass} value={selectedSubject} onChange={(e) => setSelectedSubject(e.target.value)} disabled={!selectedGrade}>
+                            <label htmlFor="assignment-subject" className="text-sm font-medium">Ders</label>
+                            <select id="assignment-subject" className={selectClass} value={validSubject ? selectedSubject : ''} onChange={(e) => setSelectedSubject(e.target.value)} disabled={!selectedClass}>
                                 <option value="">Ders Seçin</option>
                                 {filteredSubjects.map(s => <option key={s._id} value={s._id}>{s.name}</option>)}
                             </select>
                         </div>
                         <div className="grid gap-2">
-                            <label className="text-sm font-medium">Öğretmen</label>
-                            <select className={selectClass} value={selectedTeacher} onChange={(e) => setSelectedTeacher(e.target.value)}>
+                            <label htmlFor="assignment-teacher" className="text-sm font-medium">Öğretmen</label>
+                            <select id="assignment-teacher" className={selectClass} value={selectedTeacher} onChange={(e) => setSelectedTeacher(e.target.value)}>
                                 <option value="">Öğretmen Seçin</option>
                                 {teachers.map(t => <option key={t._id} value={t._id}>{t.firstName} {t.lastName} ({t.email})</option>)}
                             </select>
@@ -184,7 +184,7 @@ export default function TeacherAssignmentsPage() {
                     </div>
                     <DialogFooter>
                         <Button variant="outline" onClick={() => setDialogOpen(false)}>İptal</Button>
-                        <Button onClick={handleCreate} disabled={submitting || !selectedGrade || !selectedSubject || !selectedTeacher}>
+                        <Button onClick={handleCreate} disabled={submitting || !selectedClass || !validSubject || !selectedTeacher}>
                             {submitting && <Loader2 className="h-4 w-4 animate-spin" />} Ata
                         </Button>
                     </DialogFooter>

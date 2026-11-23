@@ -32,6 +32,7 @@ jobs:
       - run: pnpm verify:api-session
       - run: pnpm --filter api exec jest --runInBand
       - run: pnpm verify:commerce
+      - run: pnpm verify:video-library
       - run: pnpm --filter api build
       - run: pnpm --filter web build
         env:

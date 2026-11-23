@@ -1104,13 +1104,33 @@ export class EducationService implements OnModuleInit {
     }
 
     // ─── TEACHER ASSIGNMENTS ────────────────────────────
-    async createTeacherAssignment(data: any) {
+    private validTeachingHierarchy(
+        grade: { _id?: unknown; level?: unknown; isActive?: unknown } | null | undefined,
+        subject: { gradeId?: unknown; gradeLevel?: unknown; isActive?: unknown } | null | undefined,
+    ): boolean {
+        return !!grade?._id && grade.isActive === true && typeof grade.level === 'number'
+            && Number.isInteger(grade.level) && grade.level >= 1 && grade.level <= 12
+            && subject?.isActive === true && subject.gradeLevel === grade.level
+            && (subject.gradeId == null || String(subject.gradeId) === String(grade._id));
+    }
+
+    async createTeacherAssignment(data: unknown) {
+        const fields = this.staffFields(data, ['gradeId', 'subjectId', 'teacherId', 'notes']);
+        const gradeId = this.contentId(fields.gradeId), subjectId = this.contentId(fields.subjectId), teacherId = this.contentId(fields.teacherId);
+        if (fields.notes !== undefined && (typeof fields.notes !== 'string' || fields.notes.length > 2000))
+            throw new BadRequestException('Atama notu en fazla 2000 karakterlik metin olmalıdır.');
+        const [teacher, grade, subject] = await Promise.all([
+            this.userModel.findById(teacherId).select('role isActive').lean().exec(),
+            this.gradeModel.findById(gradeId).select('level isActive').lean().exec(),
+            this.subjectModel.findById(subjectId).select('gradeId gradeLevel isActive').lean().exec(),
+        ]);
+        if (!teacher || teacher.isActive !== true || teacher.role !== UserRole.TEACHER)
+            throw new BadRequestException('Aktif bir öğretmen seçin.');
+        if (!this.validTeachingHierarchy(grade, subject))
+            throw new BadRequestException('Aktif sınıf ve ders aynı seviyede olmalı; ders seçilen sınıfa ait veya ortak ders olmalıdır.');
         try {
             return await this.teacherAssignmentModel.create({
-                gradeId: new Types.ObjectId(data.gradeId),
-                subjectId: new Types.ObjectId(data.subjectId),
-                teacherId: new Types.ObjectId(data.teacherId),
-                notes: data.notes || '',
+                gradeId, subjectId, teacherId, notes: fields.notes?.trim() || '',
             });
         } catch (err: any) {
             if (err?.code === 11000) {
@@ -1134,10 +1154,16 @@ export class EducationService implements OnModuleInit {
     }
     async getMyAssignments(teacherId: string) {
         await this.contentRole(teacherId, [UserRole.TEACHER, UserRole.ADMIN, UserRole.SUPERADMIN]);
-        return this.teacherAssignmentModel.find({ teacherId: new Types.ObjectId(teacherId) })
-            .populate('gradeId', 'level label')
-            .populate('subjectId', 'name gradeLevel +zoomUrl +zoomMeetingId +zoomPasscode')
+        const assignments = await this.teacherAssignmentModel.find({ teacherId: new Types.ObjectId(teacherId) })
+            .populate({ path: 'gradeId', select: 'level label isActive', match: { isActive: true } })
+            .populate({ path: 'subjectId', select: 'name gradeLevel gradeId isActive +zoomUrl +zoomMeetingId +zoomPasscode', match: { isActive: true } })
             .exec();
+        // Keep stale rows in the admin audit view, but never offer them as valid
+        // class/subject choices or infer a replacement from a shared name.
+        return assignments.filter(assignment => this.validTeachingHierarchy(
+            assignment.gradeId as unknown as Grade & { _id: Types.ObjectId },
+            assignment.subjectId as unknown as Subject,
+        ));
     }
     async deleteTeacherAssignment(id: string) {
         return this.teacherAssignmentModel.findByIdAndDelete(id).exec();

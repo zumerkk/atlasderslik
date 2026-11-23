@@ -16,6 +16,7 @@ const gradeId = '507f1f77bcf86cd799439014';
 const subjectId = '507f1f77bcf86cd799439015';
 const topicId = '507f1f77bcf86cd799439016';
 const jobId = '507f1f77bcf86cd799439017';
+const unitId = '507f1f77bcf86cd799439018';
 const chain = (value: any) => {
   const q: any = { exec: jest.fn().mockResolvedValue(value) };
   for (const method of ['select', 'lean', 'sort', 'limit']) q[method] = jest.fn().mockReturnValue(q);
@@ -27,14 +28,16 @@ const approved = { schoolYear: '2026-2027', grades: [{ id: gradeId, level: 8, la
 describe('LessonVideoService private access and durable summaries', () => {
   let service: LessonVideoService;
   let videos: ReturnType<typeof model>, users: ReturnType<typeof model>, grades: ReturnType<typeof model>, subjects: ReturnType<typeof model>, enrollments: ReturnType<typeof model>, teaching: ReturnType<typeof model>, jobs: ReturnType<typeof model>, quotas: ReturnType<typeof model>;
+  let topics: ReturnType<typeof model>, units: ReturnType<typeof model>;
   let curriculum: any, ai: any;
   const video = () => ({ _id: new Types.ObjectId(videoId), teacherId: new Types.ObjectId(actorId), gradeId: new Types.ObjectId(gradeId), subjectId: new Types.ObjectId(subjectId), topicId: new Types.ObjectId(topicId), source: 'upload', storageKey: 'b5da5836-7d21-4b85-9ef8-0bbc7d2f9096.mp4', sourceHash: 'hash', durationSeconds: 90 });
   const actor = (role: string, active = true) => users.findById.mockReturnValue(chain({ _id: new Types.ObjectId(actorId), role: role.toUpperCase(), isActive: active }));
   beforeEach(() => {
     [videos, users, grades, subjects, enrollments, teaching, jobs, quotas] = Array.from({ length: 8 }, model);
+    [topics, units] = [model(), model()];
     curriculum = { requireVideoScope: jest.fn().mockResolvedValue(approved), assertRequest: jest.fn().mockResolvedValue({ allowed: true, matchedOutcomeIds: ['approved:0'] }), verifyContent: jest.fn().mockResolvedValue(true) };
     ai = { chatStructured: jest.fn(), transcribeAudio: jest.fn(), isOpenAiConfigured: true, reviewModel: 'gpt-6-sol' };
-    service = new LessonVideoService(videos as any, users as any, grades as any, subjects as any, enrollments as any, teaching as any, jobs as any, quotas as any, curriculum, ai, new ConfigService({ JWT_SECRET: 'private-test-video-secret-123456', OPENAI_API_KEY: 'test-not-real' }));
+    service = new LessonVideoService(videos as any, users as any, grades as any, subjects as any, enrollments as any, teaching as any, jobs as any, quotas as any, curriculum, ai, new ConfigService({ JWT_SECRET: 'private-test-video-secret-123456', OPENAI_API_KEY: 'test-not-real' }), topics as any, units as any);
     videos.findById.mockReturnValue(chain(video()));
     actor('student'); enrollments.find.mockReturnValue(chain([{ gradeId: new Types.ObjectId(gradeId), accessSource: 'manual' }]));
     grades.findById.mockReturnValue(chain({ _id: gradeId, level: 8, isActive: true }));
@@ -138,6 +141,72 @@ describe('LessonVideoService private access and durable summaries', () => {
       await expect(service.upload(actorId, { title: 'Lesson', gradeId, subjectId }, { path, size: (await stat(path)).size, mimetype: 'video/mp4', originalname: 'lesson.mp4' })).rejects.toThrow('Dosya içeriği');
       await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' }); expect(videos.create).not.toHaveBeenCalled();
     } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+  it.each([undefined, topicId])('stores an authorized lesson with optional topic %p before AI or curriculum approval is available', async selectedTopic => {
+    actor('teacher'); teaching.exists.mockResolvedValue({ _id: gradeId });
+    ai.isOpenAiConfigured = false;
+    curriculum.requireVideoScope.mockRejectedValue(new ForbiddenException('Onaylı müfredat yok.'));
+    topics.findById.mockReturnValue(chain({ _id: topicId, unitId: new Types.ObjectId(unitId) }));
+    units.findById.mockReturnValue(chain({ _id: unitId, subjectId: new Types.ObjectId(subjectId) }));
+    const dir = await mkdtemp(join(tmpdir(), 'atlas-video-store-test-'));
+    const path = join(dir, 'incoming.mp4');
+    const bytes = Buffer.from('000000186674797069736f6d0000020069736f6d6d703432', 'hex');
+    await writeFile(path, bytes);
+    jest.spyOn(service as any, 'configuredStorageRoot').mockReturnValue(join(dir, 'stored'));
+    jest.spyOn(service as any, 'binary').mockReturnValue('/fixture/ffmpeg');
+    jest.spyOn(service as any, 'probe').mockResolvedValue({ format: { duration: '90' }, streams: [{ codec_type: 'video', width: 1280, height: 720 }] });
+    videos.create.mockImplementation(async data => ({ _id: new Types.ObjectId(videoId), ...data }));
+    try {
+      expect(service.capabilities()).toMatchObject({ uploadReady: true, summaryReady: false });
+      const result = await service.upload(actorId, { title: 'Ders kaydı', gradeId, subjectId, ...(selectedTopic ? { topicId: selectedTopic } : {}) }, { path, size: bytes.length, mimetype: 'video/mp4', originalname: 'lesson.mp4' });
+      const stored = videos.create.mock.calls[0][0];
+      expect(result).toMatchObject({ _id: videoId, title: 'Ders kaydı', source: 'upload' });
+      expect(result).not.toHaveProperty('storageKey');
+      expect(stored).toMatchObject({ gradeId, gradeLevel: 8, subjectId, teacherId: new Types.ObjectId(actorId), source: 'upload' });
+      if (selectedTopic) {
+        expect(stored.topicId).toEqual(new Types.ObjectId(topicId));
+        expect(topics.findById).toHaveBeenCalledWith(new Types.ObjectId(topicId));
+        expect(units.findById).toHaveBeenCalledWith(new Types.ObjectId(unitId));
+      } else {
+        expect(stored).not.toHaveProperty('topicId');
+        expect(topics.findById).not.toHaveBeenCalled(); expect(units.findById).not.toHaveBeenCalled();
+      }
+      expect(await readFile(join(dir, 'stored', stored.storageKey))).toEqual(bytes);
+      expect((await stat(join(dir, 'stored', stored.storageKey))).mode & 0o777).toBe(0o600);
+      await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(curriculum.requireVideoScope).not.toHaveBeenCalled();
+      expect(ai.chatStructured).not.toHaveBeenCalled(); expect(ai.transcribeAudio).not.toHaveBeenCalled();
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+  it.each(['missing-topic', 'missing-unit', 'foreign-subject'])('rejects %s topic metadata and removes the incoming file', async condition => {
+    actor('teacher'); teaching.exists.mockResolvedValue({ _id: gradeId });
+    topics.findById.mockReturnValue(chain(condition === 'missing-topic' ? null : { _id: topicId, unitId: new Types.ObjectId(unitId) }));
+    units.findById.mockReturnValue(chain(condition === 'missing-unit' ? null : { _id: unitId, subjectId: new Types.ObjectId(otherId) }));
+    const dir = await mkdtemp(join(tmpdir(), 'atlas-video-topic-test-')); const path = join(dir, 'incoming'); await writeFile(path, 'video');
+    try {
+      await expect(service.upload(actorId, { title: 'Ders kaydı', gradeId, subjectId, topicId }, { path, size: 5, mimetype: 'video/mp4', originalname: 'lesson.mp4' })).rejects.toThrow('Konu seçilen derse ait değil.');
+      expect(videos.create).not.toHaveBeenCalled(); expect(curriculum.requireVideoScope).not.toHaveBeenCalled();
+      await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+  it.each(['wrong-level', 'foreign-class', 'inactive-class', 'inactive-subject', 'no-teacher-assignment'])('keeps %s uploads blocked without relying on curriculum approval', async condition => {
+    actor('teacher'); teaching.exists.mockResolvedValue(condition === 'no-teacher-assignment' ? null : { _id: gradeId });
+    if (condition === 'wrong-level') grades.findById.mockReturnValue(chain({ _id: gradeId, level: 7, isActive: true }));
+    if (condition === 'foreign-class') subjects.findById.mockReturnValue(chain({ _id: subjectId, gradeLevel: 8, gradeId: new Types.ObjectId(otherId), isActive: true }));
+    if (condition === 'inactive-class') grades.findById.mockReturnValue(chain({ _id: gradeId, level: 8, isActive: false }));
+    if (condition === 'inactive-subject') subjects.findById.mockReturnValue(chain({ _id: subjectId, gradeLevel: 8, isActive: false }));
+    const dir = await mkdtemp(join(tmpdir(), 'atlas-video-scope-test-')); const path = join(dir, 'incoming'); await writeFile(path, 'video');
+    try {
+      await expect(service.upload(actorId, { title: 'Ders kaydı', gradeId, subjectId }, { path, size: 5, mimetype: 'video/mp4', originalname: 'lesson.mp4' })).rejects.toBeInstanceOf(condition === 'no-teacher-assignment' ? ForbiddenException : BadRequestException);
+      expect(videos.create).not.toHaveBeenCalled(); expect(curriculum.requireVideoScope).not.toHaveBeenCalled();
+      await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+  it('still requires current curriculum approval before scheduling an AI summary', async () => {
+    curriculum.requireVideoScope.mockRejectedValue(new ForbiddenException('Onaylı müfredat yok.'));
+    await expect(service.requestSummary(actorId, videoId)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(jobs.findOne).not.toHaveBeenCalled(); expect(jobs.create).not.toHaveBeenCalled();
+    expect(ai.chatStructured).not.toHaveBeenCalled(); expect(ai.transcribeAudio).not.toHaveBeenCalled();
   });
   it('stores an extraction failure without generating a fabricated summary, and cleans job workspace', async () => {
     let workspace = '';

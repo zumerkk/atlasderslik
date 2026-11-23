@@ -1,8 +1,8 @@
 # Atlas ders kaydı yükleme ve özetleme
 
-Öğretmen, **Video Kütüphanesi → Video Ekle → Video dosyası** üzerinden atanmış sınıfını, dersini ve yönetici tarafından onaylanan müfredat konusunu seçer. MP4 ve WebM dosyaları kabul edilir. Varsayılan sınırlar 256 MB, 60 dakika ve 4K çözünürlüktür. Video bağlantıları mevcut davranışlarını korur; bağlantının başlığından veya açıklamasından bir video özeti üretilmez.
+Öğretmen, **Video Kütüphanesi → Video Ekle → Video dosyası** üzerinden geçerli sınıf–ders atamasını seçip kaydı yükler. Dosyanın saklanması ve yetkili sınıfta izlenmesi OpenAI bağlantısı veya müfredat onayı gerektirmez. Konu seçimi isteğe bağlıdır; seçilmişse konunun ünitesi ve dersi sunucuda doğrulanır. MP4 ve WebM dosyaları kabul edilir. Varsayılan sınırlar 256 MB, 60 dakika ve 4K çözünürlüktür. Video bağlantıları mevcut davranışlarını korur; bağlantının başlığından veya açıklamasından bir video özeti üretilmez.
 
-Öğrenci sınıfına ait kaydı açıp **AtlasAI ders özeti → Özet çıkar** düğmesini kullanır. Öğretmen kendi kaydı için aynı işlemi yapabilir. Özet talebi MongoDB'de saklanır; işlem API süreci yeniden başladıktan sonra devam eder. Önceden üretilmiş, aynı video ve güncel onaylı müfredata ait özet yeniden kullanılır.
+Öğrenci sınıfına ait kaydı açıp **AtlasAI ders özeti → Özet çıkar** düğmesini kullanır. Öğretmen kendi kaydı için aynı işlemi yapabilir. **Özet üretimi**, kayıt yüklemeden ayrı olarak güncel ve onaylı MEB kazanımı, OpenAI bağlantısı ve kullanılabilir bütçe gerektirir. Özet talebi MongoDB'de saklanır; işlem API süreci yeniden başladıktan sonra devam eder. Önceden üretilmiş, aynı video ve güncel onaylı müfredata ait özet yeniden kullanılır.
 
 ## Analizin kapsamı
 
