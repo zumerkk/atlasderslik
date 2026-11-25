@@ -317,11 +317,62 @@ export class EducationService implements OnModuleInit {
         return this.subjectModel.find({ _id: { $in: ids.map(id => new Types.ObjectId(id)) } }).populate('gradeId').exec();
     }
     async updateSubject(id: string, data: any) {
-        if (data.gradeId) {
-            const grade = await this.requireSubjectGrade(data.gradeId);
-            data = { ...data, gradeLevel: grade.level };
+        const fields = this.staffFields(data, ['name', 'icon', 'isActive', 'zoomUrl', 'zoomMeetingId', 'zoomPasscode', 'gradeId', 'gradeLevel']);
+        const hasGrade = fields.gradeId !== undefined;
+        const hasLevel = fields.gradeLevel !== undefined;
+        // Ordinary metadata updates must not require moving or repairing historical content.
+        if (!hasGrade && !hasLevel) {
+            return this.subjectModel.findByIdAndUpdate(id, fields, { new: true }).populate('gradeId').exec();
         }
-        return this.subjectModel.findByIdAndUpdate(id, data, { new: true }).populate('gradeId').exec();
+        const subjectId = this.contentId(id);
+        if (hasLevel && (typeof fields.gradeLevel !== 'number' || !Number.isInteger(fields.gradeLevel) || fields.gradeLevel < 1 || fields.gradeLevel > 12)) {
+            throw new BadRequestException('Ders seviyesi 1 ile 12 arasında tam sayı olmalıdır.');
+        }
+        let targetGrade = hasGrade && fields.gradeId !== null ? await this.requireSubjectGrade(String(this.contentId(fields.gradeId))) : undefined;
+        if (targetGrade && hasLevel && fields.gradeLevel !== targetGrade.level) throw new BadRequestException('Ders ve sınıf seviyesi eşleşmiyor.');
+        const current = await this.subjectModel.findById(subjectId).select('gradeId gradeLevel +zoomUrl +zoomMeetingId +zoomPasscode').lean().exec();
+        if (!current) throw new NotFoundException('Ders bulunamadı.');
+        const nextGradeId = hasGrade ? (fields.gradeId === null ? null : this.contentId(fields.gradeId)) : current.gradeId ?? null;
+        const nextLevel = targetGrade?.level ?? (hasLevel ? fields.gradeLevel : current.gradeLevel);
+        const classChanged = String(nextGradeId ?? '') !== String(current.gradeId ?? '');
+        const levelChanged = nextLevel !== current.gradeLevel;
+        const patch = { ...fields, ...(hasGrade ? { gradeId: nextGradeId } : {}), ...(targetGrade ? { gradeLevel: nextLevel } : {}) };
+        if (!classChanged && !levelChanged) return this.subjectModel.findByIdAndUpdate(id, patch, { new: true }).populate('gradeId').exec();
+        if (!Number.isInteger(nextLevel) || nextLevel < 1 || nextLevel > 12) throw new BadRequestException('Geçerli bir ders seviyesi seçin.');
+        if (nextGradeId) {
+            targetGrade ??= await this.requireSubjectGrade(String(nextGradeId));
+            if (targetGrade.isActive !== true || targetGrade.level !== nextLevel) throw new BadRequestException('Ders ve aktif sınıf seviyesi eşleşmiyor.');
+        }
+        await this.assertSubjectScopeChange(subjectId, current, nextGradeId, nextLevel);
+        // A second editor must not overwrite a scope that changed during validation.
+        const updated = await this.subjectModel.findOneAndUpdate({ _id: subjectId, gradeId: current.gradeId ?? null, gradeLevel: current.gradeLevel },
+            { $set: patch }, { returnDocument: 'after', runValidators: true }).populate('gradeId').exec();
+        if (!updated) throw new ConflictException('Ders kapsamı değişmiş. Sayfayı yenileyip tekrar deneyin.');
+        return updated;
+    }
+
+    private async assertSubjectScopeChange(subjectId: Types.ObjectId, current: Subject, nextGradeId: Types.ObjectId | null, nextLevel: number) {
+        const conflict = () => new ConflictException('Dersin mevcut sınıf atamaları veya içerikleri bu kapsam değişikliğiyle çelişiyor. Ayrı ders oluşturun veya kayıtları denetleyerek taşıyın.');
+        const subject = { subjectId: { $in: [subjectId, String(subjectId)] } };
+        const allowed = nextGradeId ? [{ _id: nextGradeId }] : await this.gradeModel.find({ level: nextLevel, isActive: true }).select('_id').lean().exec();
+        const allowedIds = allowed.flatMap(grade => [grade._id, String(grade._id)]);
+        const contentModels = [this.videoModel, this.liveClassModel, this.assignmentModel, this.testModel, this.questionModel];
+        // Raw read projections preserve legacy string IDs instead of Mongoose casting them away.
+        const existing = await Promise.all([
+            ...[this.teacherAssignmentModel, this.scheduleModel].map(model => model.collection.findOne({ ...subject, gradeId: { $nin: allowedIds } }, { projection: { _id: 1 } })),
+            ...contentModels.map(model => model.collection.findOne({ ...subject, $or: [
+                { gradeLevel: { $nin: [nextLevel, String(nextLevel)] } },
+                { gradeId: { $ne: null, $nin: allowedIds } },
+            ] }, { projection: { _id: 1 } })),
+        ]);
+        if (existing.some(Boolean)) throw conflict();
+        if (nextLevel !== current.gradeLevel && await this.unitModel.collection.findOne(subject, { projection: { _id: 1 } })) throw conflict();
+        if (current.gradeId && String(current.gradeId) !== String(nextGradeId ?? '')) {
+            // Level-only records inherit the old subject's class. Never silently publish
+            // them to other cohorts, or move them along with a changed subject binding.
+            const unscoped = await Promise.all(contentModels.map(model => model.collection.findOne({ ...subject, gradeId: null }, { projection: { _id: 1 } })));
+            if (unscoped.some(Boolean) || (!nextGradeId && [current.zoomUrl, current.zoomMeetingId, current.zoomPasscode].some(value => value?.trim()))) throw conflict();
+        }
     }
     async deleteSubject(id: string) {
         return this.subjectModel.findByIdAndDelete(id).exec();

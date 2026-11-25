@@ -89,6 +89,13 @@ async function main() {
     for (const pair of ownPairs) links.push((await call('post', '/education/videos', 'teacher', { title: 'TEST_ONLY sınıf kaydı', videoUrl: 'https://example.invalid/lesson', gradeId: pair.gradeId, subjectId: pair.subjectId }, 201)).body);
     assert.deepEqual(links.map(video => String(video.gradeId)), ownPairs.map(pair => pair.gradeId));
     checked('link creation succeeds separately for Pusula, Keşif, Yıldız and Gold Star equivalents');
+    await call('patch', `/education/subjects/${subjects[1]._id}`, 'admin', { gradeId: ownPairs[2].gradeId }, 409);
+    assert.equal((await models.Subject.findById(subjects[1]._id).lean()).gradeId, undefined);
+    const updatedSubject = (await call('patch', `/education/subjects/${subjects[1]._id}`, 'admin', { name: 'TEST_ONLY Fen Bilimleri', zoomUrl: 'https://example.invalid/test-meeting' })).body;
+    assert.equal(updatedSubject.name, 'TEST_ONLY Fen Bilimleri');
+    assert.equal((await models.Subject.findById(subjects[1]._id).lean()).gradeId, undefined);
+    assert.equal((await call('get', '/education/teacher-assignments/mine', 'teacher')).body.length, 4);
+    checked('editing a shared subject cannot hide another cohort; metadata updates preserve its scope and teacher choices');
     await models.StudentEnrollment.create([{ studentId: users.student._id, gradeId: classes[2]._id, accessSource: 'manual' }, { studentId: users.peer._id, gradeId: classes[1]._id, accessSource: 'manual' }]);
     const studentLinks = (await call('get', '/education/videos', 'student')).body;
     assert.equal(studentLinks.length, 1); assert.equal(String(studentLinks[0].gradeId._id), String(classes[2]._id));

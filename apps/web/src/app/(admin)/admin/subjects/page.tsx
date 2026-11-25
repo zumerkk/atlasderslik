@@ -23,7 +23,7 @@ interface Subject {
     _id: string;
     name: string;
     gradeLevel: number;
-    gradeId?: Grade | string;
+    gradeId?: Grade | string | null;
     isActive: boolean;
     zoomUrl?: string;
     zoomMeetingId?: string;
@@ -45,7 +45,6 @@ export default function SubjectsPage() {
     const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
     const [editItem, setEditItem] = useState<Subject | null>(null);
-    const [editGradeId, setEditGradeId] = useState("");
     const [editName, setEditName] = useState("");
     const [editZoomUrl, setEditZoomUrl] = useState("");
     const [editZoomMeetingId, setEditZoomMeetingId] = useState("");
@@ -132,7 +131,6 @@ export default function SubjectsPage() {
         try {
             const res = await apiPatch(`/education/subjects/${editItem._id}`, {
                 name: editName,
-                ...(editGradeId !== "SHARED" ? { gradeId: editGradeId } : {}),
                 zoomUrl: editZoomUrl,
                 zoomMeetingId: editZoomMeetingId,
                 zoomPasscode: editZoomPasscode
@@ -307,8 +305,6 @@ export default function SubjectsPage() {
                                         <Button variant="ghost" size="sm" aria-label={`${s.name} dersini düzenle`} onClick={() => {
                                             setEditItem(s);
                                             setEditName(s.name);
-                                            const gId = typeof s.gradeId === 'object' ? s.gradeId?._id : s.gradeId;
-                                            setEditGradeId(gId || "SHARED");
                                             setEditZoomUrl(s.zoomUrl || "");
                                             setEditZoomMeetingId(s.zoomMeetingId || "");
                                             setEditZoomPasscode(s.zoomPasscode || "");
@@ -332,28 +328,16 @@ export default function SubjectsPage() {
                 <DialogContent className="sm:max-w-md">
                     <DialogHeader>
                         <DialogTitle>Ders Düzenle</DialogTitle>
-                        <DialogDescription>Ders bilgilerini, atandığı sınıfı ve Zoom linkini güncelleyin.</DialogDescription>
+                        <DialogDescription>Ders adını ve Zoom bilgilerini güncelleyin. Dersin sınıf kapsamı korunur.</DialogDescription>
                     </DialogHeader>
                     <div className="grid gap-4 py-4">
                         <div className="grid gap-2">
-                            <label className="text-sm font-medium">Sınıf</label>
-                            <Select value={editGradeId} onValueChange={setEditGradeId}>
-                                <SelectTrigger>
-                                    <SelectValue placeholder="Sınıf Seçin" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {!editItem?.gradeId && (
-                                        <SelectItem value="SHARED">{editItem?.gradeLevel}. Sınıf · Ortak ders</SelectItem>
-                                    )}
-                                    {grades.map((g) => (
-                                        <SelectItem key={g._id} value={g._id}>
-                                            {g.label || `${g.level}. Sınıf`}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                            {editGradeId === "SHARED" && (
+                            <span className="text-sm font-medium">Sınıf kapsamı</span>
+                            <p className="text-sm">{editItem && getGradeLabel(editItem)}</p>
+                            {!editItem?.gradeId ? (
                                 <p className="text-xs text-muted-foreground">Ortak dersin bağlantısı bu dersi kullanan tüm sınıflarda güncellenir.</p>
+                            ) : (
+                                <p className="text-xs text-muted-foreground">Bu işlem dersin bağlı olduğu sınıfı değiştirmez. Farklı bir sınıf için yeni ders oluşturun.</p>
                             )}
                         </div>
                         <div className="grid gap-2">

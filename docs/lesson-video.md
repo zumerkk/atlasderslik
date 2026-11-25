@@ -4,6 +4,8 @@
 
 Öğrenci sınıfına ait kaydı açıp **AtlasAI ders özeti → Özet çıkar** düğmesini kullanır. Öğretmen kendi kaydı için aynı işlemi yapabilir. **Özet üretimi**, kayıt yüklemeden ayrı olarak güncel ve onaylı MEB kazanımı, OpenAI bağlantısı ve kullanılabilir bütçe gerektirir. Özet talebi MongoDB'de saklanır; işlem API süreci yeniden başladıktan sonra devam eder. Önceden üretilmiş, aynı video ve güncel onaylı müfredata ait özet yeniden kullanılır.
 
+Ortak dersler seviyeye göre paylaşılır; öğretmen yine her sınıf için ayrı atama gerektirir. Yönetici **Ders Düzenle** ekranında ad ve Zoom bilgilerini güncellerken dersin ortak veya sınıfa bağlı kapsamını değiştirmez. API, mevcut atama/program/içeriklerle çelişen sınıf veya seviye değişikliklerini reddeder. Özel içerik ya da toplantı bilgileri bulunan bir dersi ortak kapsama geçirmek ayrıca veri incelemesi gerektirir. Silinmiş sınıfa bağlı eski bir dersin onarımında ders, ünite, konu ve video kimlikleri korunmalı; başka sınıfın erişim kontrolleri gevşetilmemelidir.
+
 ## Analizin kapsamı
 
 Kaydın sesinin tamamı, en fazla 10 dakikalık MP3 parçaları halinde OpenAI transkripsiyon servisine gönderilir. Ayrıca kaydın süresine yayılan en fazla 12 örnek kare çıkarılır; tahta ve sunumlar görüntü anlayabilen OpenAI modeline bu karelerle iletilir. Kare örneklemesi videodaki her görüntüyü incelemez. Bu sınır öğrenciye özetin altında açıklanır. Zaman bağlantıları yaklaşık ses bölümü başlangıcını veya örnek kare zamanını gösterir.
