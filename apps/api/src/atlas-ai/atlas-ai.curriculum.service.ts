@@ -223,10 +223,11 @@ export class AtlasCurriculumService implements OnModuleInit {
     if (narrowed) {
       if (selection?.gradeId) entryFilter.gradeId = new Types.ObjectId(selection.gradeId);
       if (selection?.subjectId) entryFilter.subjectId = new Types.ObjectId(selection.subjectId);
-      // Apply genuine class/subject pairs before the result limit; selection can
-      // narrow an existing authorization but cannot manufacture a new one.
-      entryFilter.$and = [{ $or: selectedPairs.length ? selectedPairs.map(pair => ({ gradeId: new Types.ObjectId(pair.gradeId), subjectId: new Types.ObjectId(pair.id) })) : [{ _id: { $exists: false } }] }];
     }
+    // Every path, including omitted selections and topic-only legacy calls, must
+    // intersect the actual class/subject entitlement before the database limit.
+    entryFilter.$and = [{ $or: selectedPairs.length ? selectedPairs.map(pair => ({ gradeId: new Types.ObjectId(pair.gradeId), subjectId: new Types.ObjectId(pair.id) })) : [{ _id: { $exists: false } }] }];
+    const authorizedPairs = new Set(selectedPairs.map(pair => `${pair.gradeId}:${pair.id}`));
     if (access.actor.role === UserRole.TEACHER) {
       // Apply subject permissions before the database limit, so unrelated school
       // approvals cannot consume the teacher's 200-entry authorized scope budget.
@@ -236,6 +237,7 @@ export class AtlasCurriculumService implements OnModuleInit {
     const entries = await this.entries.find(entryFilter).limit(201).lean().exec();
     if (entries.length > 200) throw new BadRequestException('Müfredat kapsamını daraltmak için bir konu seçin.');
     for (const entry of entries) {
+      if (!authorizedPairs.has(`${id(entry.gradeId)}:${id(entry.subjectId)}`)) continue;
       if (access.actor.role === UserRole.TEACHER && !access.assignments.some(a => id(a.gradeId) === id(entry.gradeId) && id(a.subjectId) === id(entry.subjectId))) continue;
       if (entry.status !== 'approved' || entry.schoolYear !== schoolYear || !entry.approvedAt || !entry.approvedBy || !validOutcomes(entry.outcomes) || entry.approvedHash !== curriculumContentHash(entry) || entry.contentHash !== entry.approvedHash || !isOfficialCurriculumSource(entry.sourceUrl) || !this.programMatches(entry.gradeLevel, schoolYear, entry.program, entry.subjectName)) continue;
       const grade = access.grades.find(g => id(g) === id(entry.gradeId));

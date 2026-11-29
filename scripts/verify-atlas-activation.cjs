@@ -244,6 +244,39 @@ async function main() {
     await call('get', `/atlas-ai/curriculum/scope?topicId=${parallelTopic._id}`, 'paid', undefined, 403);
     checked('normal admin hash approval opens only the real selected class/subject and retains every approved outcome restriction');
 
+    // An administrator may review a global curriculum for this class even when
+    // its only teaching assignment belongs to a parallel cohort. That approval
+    // must not itself become a paid student's missing class/subject grant.
+    const englishUnit = await models.Unit.create({ name: 'TEST_ONLY unassigned global English', subjectId: globalUnassigned._id });
+    const englishTopic = await models.Topic.create({ name: 'TEST_ONLY global English approval', unitId: englishUnit._id });
+    const englishDraft = (await call('post', '/atlas-ai/curriculum/draft', 'admin', {
+        ...fixture, topicId: String(englishTopic._id), version: 'TEST_ONLY_2018_ENGLISH',
+        sourceUrl: 'https://mufredat.meb.gov.tr/Dosyalar/201812411191321-%C4%B0NG%C4%B0L%C4%B0ZCE%20%C3%96%C4%9ERET%C4%B0M%20PROGRAMI%20Klas%C3%B6r%C3%BC.pdf',
+        sourceTitle: 'TEST_ONLY disposable global English approval; no production attestation',
+        sourceLocator: 'TEST_ONLY grade8 English / E8.1.L1',
+        outcomes: [{ code: 'E8.1.L1', text: 'Students will be able to understand the specific information in short conversations on everyday topics, such as accepting and refusing an offer/invitation; making simple inquiries.' }],
+    }, 201)).body;
+    await approve(englishDraft);
+    const unfilteredHttp = (await call('get', '/atlas-ai/curriculum/scope', 'paid')).body;
+    const unfilteredRequired = await curriculum.requireScope(String(users.paid._id));
+    const manualRequired = await curriculum.requireScope(String(users.manual._id));
+    const deniedTopic = String(englishTopic._id);
+    assert.deepEqual({
+        httpExcludesUnassignedGlobalApproval: !unfilteredHttp.topics.some(t => t.id === deniedTopic),
+        serviceExcludesUnassignedGlobalApproval: !unfilteredRequired.topics.some(t => t.id === deniedTopic),
+        httpHasNoUnassignedGlobalOutcomes: !unfilteredHttp.outcomes.some(o => o.topicId === deniedTopic),
+        serviceHasNoUnassignedGlobalOutcomes: !unfilteredRequired.outcomes.some(o => o.topicId === deniedTopic),
+        manualFallbackStillAllowsApprovedGlobal: manualRequired.topics.some(t => t.id === deniedTopic),
+    }, {
+        httpExcludesUnassignedGlobalApproval: true, serviceExcludesUnassignedGlobalApproval: true,
+        httpHasNoUnassignedGlobalOutcomes: true, serviceHasNoUnassignedGlobalOutcomes: true,
+        manualFallbackStillAllowsApprovedGlobal: true,
+    }, 'Unfiltered scope and requireScope must apply the same paid class/subject graph as explicit selection.');
+    assert.deepEqual(unfilteredHttp.topics.map(t => t.id), [String(ownTopic._id)]);
+    assert.deepEqual(unfilteredRequired.topics.map(t => t.id), [String(ownTopic._id)]);
+    await call('get', `/atlas-ai/curriculum/scope?topicId=${englishTopic._id}`, 'paid', undefined, 403);
+    checked('an approved same-class global course without an exact paid teaching binding is excluded even when all selectors are omitted, while manual fallback remains valid');
+
     const foreignScope = (await call('get', '/atlas-ai/curriculum/scope', 'foreign')).body;
     assert.equal(foreignScope.topics.length, 1); assert.equal(foreignScope.topics[0].id, String(parallelTopic._id));
     assert.equal(foreignScope.topics[0].gradeId, String(parallelClass._id));

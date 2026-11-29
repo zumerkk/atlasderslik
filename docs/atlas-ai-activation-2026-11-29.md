@@ -1,6 +1,6 @@
 # AtlasAI sınıf görünümü ve kaynak kontrollü aktivasyon
 
-Onaylı konu bulunmadığında öğrencinin mevcut sınıfı ve dersleri artık kaybolmaz. Kapsam yanıtı gerçek sınıfları, yetkili dersleri ve her sınıf–ders çiftinin geçerli onay sayısını ayrı döndürür. Aktif sınıf bulunmaması, ders ataması olmaması, profil uyuşmazlığı ve müfredat onayı beklenmesi ayrı gösterilir. Bu metadata ders üretimine erişim sağlamaz.
+Onaylı konu bulunmadığında öğrencinin mevcut sınıfı ve dersleri artık kaybolmaz. Kapsam yanıtı gerçek sınıfları, yetkili dersleri ve her sınıf–ders çiftinin geçerli onay sayısını ayrı döndürür. Aktif sınıf bulunmaması, ders ataması olmaması, profil uyuşmazlığı ve müfredat onayı beklenmesi ayrı gösterilir. Bu metadata ders üretimine erişim sağlamaz. Seçim verilmemiş veya yalnız konu seçilmiş isteklerde de onaylar, veritabanı limitinden önce gerçek sınıf–ders yetkileriyle kesiştirilir; tek başına bir ortak dersin onaylanması ücretli ders erişimi oluşturmaz.
 
 Sohbette seçilen sınıf ve ders sunucuda doğrulanır; isteğe bağlı konu seçimi bu kapsamı daraltır. Ders seçmek ilk üniteyi kendiliğinden seçmez. Hesap, öğrenci, sınıf, ders veya konu değiştiğinde devam eden istekler ve ses işlemleri iptal edilir; önceki kapsamın konuşması yeni kapsama taşınmaz. AtlasAI görünümü mevcut Atlas Derslik geyik varlığını kullanır; mobil seçimler tam genişliktedir.
 
@@ -33,9 +33,9 @@ Aktarım somut plan, veritabanı önkoşulu, benzersiz indeks ve her kayıt içi
 
 ## Doğrulama
 
-- API: 33 takım, 948 test.
+- API: 33 takım, 955 test.
 - Gerçek Chrome bileşen/sağlayıcı bağlama kontrolleri: 16 senaryo; gerçek öğrenci verisi veya sağlayıcı çağrısı kullanılmaz.
-- `pnpm verify:atlas-activation`: gerçek Nest API, giriş, DTO, Mongo sorguları, onay hashleri, ücretli/manuel sınıf sınırları, selamlama ve değiştirilmiş/eski onay reddi için 14 geçici veritabanı senaryosu. Sağlayıcı çağrısı ve bütçe tüketimi sıfırdır.
+- `pnpm verify:atlas-activation`: gerçek Nest API, giriş, DTO, Mongo sorguları, onay hashleri, ücretli/manuel sınıf sınırları, selamlama ve değiştirilmiş/eski onay reddi için 15 geçici veritabanı senaryosu. Sağlayıcı çağrısı ve bütçe tüketimi sıfırdır.
 - API ve 69 sayfalık web üretim derlemeleri; standalone, font ve görsel/video ikili dosya kontrolleri.
 
 Canlı sağlayıcı yanıtı, bu yerel kontrollerden ayrıca geçici ve gerçek giriş yapan öğrenci hesabıyla sınanır. Üretim bütçesi ve 30 günlük sayaç sıfırlanmaz; anahtar istemciye veya kaynak dosyasına yazılmaz. Kaynak doğrulaması ve model denetimleri mutlak anlamsal doğruluk garantisi değildir.

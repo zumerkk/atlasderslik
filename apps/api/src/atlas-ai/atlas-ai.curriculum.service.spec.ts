@@ -26,6 +26,7 @@ describe('AtlasCurriculumService server-enforced boundary', () => {
     enrollments.find.mockReturnValue(query([{ gradeId }]));
     grades.find.mockReturnValue(query([{ _id: gradeId, level: 8, label: 'A' }]));
     subjects.findById.mockReturnValue(query({ _id: subjectId, name: 'Matematik', gradeId, gradeLevel: 8, isActive: true }));
+    subjects.find.mockReturnValue(query([{ _id: subjectId, name: 'Matematik', gradeId, gradeLevel: 8, isActive: true }]));
     topics.findById.mockReturnValue(query({ _id: topicId, name: 'Üslü ifadeler', unitId }));
     units.findById.mockReturnValue(query({ _id: unitId, name: 'Sayılar', subjectId }));
     approved = { _id: new Types.ObjectId(), gradeId, subjectId, topicId, unitId, gradeLevel: 8, schoolYear: atlasAcademicYear(), version: '2018', program: 'PREVIOUS', sourceUrl: 'https://mufredat.meb.gov.tr/test.pdf', sourceTitle: 'Resmî test kaynağı', sourceLocator: 'Sayfa 1', topicName: 'Üslü ifadeler', unitName: 'Sayılar', subjectName: 'Matematik', outcomes: [{ code: 'TEST.1', text: 'Üslü ifadelerle işlemler yapar.' }], approvedBy: new Types.ObjectId(actorId), approvedAt: new Date(), status: 'approved' };
@@ -38,6 +39,7 @@ describe('AtlasCurriculumService server-enforced boundary', () => {
     grades.find.mockReturnValue(query([{ _id: gradeId, level, label: 'A' }]));
     grades.findById.mockReturnValue(query({ _id: gradeId, level, isActive: true }));
     subjects.findById.mockReturnValue(query({ _id: subjectId, name: subjectName, gradeId, gradeLevel: level, isActive: true }));
+    subjects.find.mockReturnValue(query([{ _id: subjectId, name: subjectName, gradeId, gradeLevel: level, isActive: true }]));
     Object.assign(approved, { gradeLevel: level, subjectName, program });
     approved.contentHash = curriculumContentHash(approved);
     approved.approvedHash = approved.contentHash;
@@ -111,6 +113,71 @@ describe('AtlasCurriculumService server-enforced boundary', () => {
     expect(scope.grades).toHaveLength(1);
     expect(scope.subjects).toEqual([]);
     expect(scope.availability).toBe('no-subject-assignment');
+  });
+
+  function approvedGlobalPackageFixture(role = UserRole.STUDENT) {
+    const otherGrade = new Types.ObjectId('507f1f77bcf86cd799439017');
+    if (role === UserRole.PARENT) users.findById.mockImplementation(key => query(String(key) === actorId
+      ? { _id: actorId, role, isActive: true }
+      : { _id: studentId, role: UserRole.STUDENT, isActive: true, parentId: actorId }));
+    enrollments.find.mockReturnValue(query([{ gradeId, accessSource: 'package', packageGrants: [
+      { environment: 'live', startsAt: new Date(Date.now() - 10000), unlimited: true },
+    ] }]));
+    const global = { _id: subjectId, name: 'Matematik', gradeLevel: 8, isActive: true };
+    subjects.find.mockReturnValue(query([global]));
+    subjects.findById.mockReturnValue(query(global));
+    teaching.find.mockReturnValue(query([{ gradeId: otherGrade, subjectId }]));
+    entries.find.mockImplementation(filter => query([approved].filter(sift(filter))));
+  }
+
+  it.each([UserRole.STUDENT, UserRole.PARENT])('does not leak an approved global subject to paid-only %s through unfiltered or topic-only requests', async role => {
+    approvedGlobalPackageFixture(role);
+    const child = role === UserRole.PARENT ? studentId : undefined;
+    const scope = await service.resolve(actorId, child);
+    expect(scope.subjects).toEqual([]);
+    expect(scope.topics).toEqual([]);
+    expect(scope.outcomes).toEqual([]);
+    expect(scope.availability).toBe('no-subject-assignment');
+    await expect(service.requireScope(actorId, child)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.requireScope(actorId, child, String(topicId))).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.requireScope(actorId, child, undefined, { gradeId: String(gradeId), subjectId: String(subjectId) })).rejects.toBeInstanceOf(ForbiddenException);
+    expect(ai.chatStructured).not.toHaveBeenCalled();
+  });
+
+  it('filters unauthorized same-cohort approvals before the unfiltered 201-entry query limit', async () => {
+    approvedGlobalPackageFixture();
+    teaching.find.mockReturnValue(query([{ gradeId, subjectId }]));
+    const unrelatedSubject = new Types.ObjectId('507f1f77bcf86cd799439018');
+    subjects.find.mockReturnValue(query([
+      { _id: subjectId, name: 'Matematik', gradeLevel: 8, isActive: true },
+      { _id: unrelatedSubject, name: 'Atanmamış İngilizce', gradeLevel: 8, isActive: true },
+    ]));
+    const all = [approved, ...Array.from({ length: 201 }, () => ({ ...approved, _id: new Types.ObjectId(), subjectId: unrelatedSubject }))];
+    entries.find.mockImplementation(filter => query(all.filter(sift(filter))));
+    const scope = await service.requireScope(actorId);
+    expect(scope.topics.map(topic => topic.subjectId)).toEqual([String(subjectId)]);
+    expect(entries.find.mock.results[0].value.limit).toHaveBeenCalledWith(201);
+    expect(entries.find).toHaveBeenCalledWith(expect.objectContaining({ $and: [{ $or: [{ gradeId, subjectId }] }] }));
+  });
+
+  it.each(['manual', undefined])('preserves independent %s institution rights to an approved global subject without a teacher assignment', async accessSource => {
+    approvedGlobalPackageFixture();
+    enrollments.find.mockReturnValue(query([{ gradeId, accessSource }]));
+    expect((await service.requireScope(actorId)).topics.map(topic => topic.id)).toEqual([String(topicId)]);
+  });
+
+  it('preserves an independent manual grant alongside a package grant without broadening other cohorts', async () => {
+    approvedGlobalPackageFixture();
+    enrollments.find.mockReturnValue(query([{ gradeId, accessSource: 'manual' }, { gradeId, accessSource: 'package', packageGrants: [
+      { environment: 'live', startsAt: new Date(Date.now() - 10000), unlimited: true },
+    ] }]));
+    expect((await service.requireScope(actorId)).topics.map(topic => topic.gradeId)).toEqual([String(gradeId)]);
+  });
+
+  it('preserves the administrator all-class view of an approved global subject', async () => {
+    approvedGlobalPackageFixture();
+    users.findById.mockReturnValue(query({ _id: actorId, role: UserRole.ADMIN, isActive: true }));
+    expect((await service.requireScope(actorId)).topics.map(topic => topic.id)).toEqual([String(topicId)]);
   });
 
   it('shows each genuine teacher class/subject pair separately and filters foreign or unassigned subjects', async () => {
