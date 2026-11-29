@@ -12,7 +12,8 @@ import { SkipThrottle } from '@nestjs/throttler';
 export class AtlasCurriculumController {
   constructor(private readonly curriculum: AtlasCurriculumService) {}
   @Get('scope') scope(@Req() req: any, @Query() query: AtlasCurriculumQueryDto) {
-    return this.curriculum.resolve(req.user.userId, query.studentId, query.topicId);
+    return this.curriculum.resolve(req.user.userId, query.studentId, query.topicId,
+      query.gradeId || query.subjectId ? { gradeId: query.gradeId, subjectId: query.subjectId } : undefined);
   }
   @Get('review') review(@Req() req: any, @Query() query: AtlasCurriculumQueryDto) {
     return this.curriculum.listForReview(req.user.userId, query.topicId, query.gradeId);

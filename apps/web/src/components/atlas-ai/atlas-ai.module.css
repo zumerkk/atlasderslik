@@ -20,10 +20,18 @@
 .chatScopeNotice[role="alert"] { color: #ab694b; }
 .chatScopeNotice > span { flex: 1; }
 .chatScopeNotice button { flex-shrink: 0; text-decoration: underline; font-weight: 650; cursor: pointer; }
+.scopeClasses { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 7px; width: 100%; color: #6e8198; font-size: 10px; }
+.scopeClasses > span { margin-right: 2px; }
+.scopeClasses strong { padding: 3px 8px; border: 1px solid #d9e5f0; border-radius: 7px; background: #fff; color: #335370; font-size: 10px; font-weight: 650; }
+.scopeSubjects { display: flex; flex-wrap: wrap; gap: 5px; width: 100%; max-height: 77px; overflow-y: auto; scrollbar-width: thin; }
+.scopeSubjects > span { display: inline-flex; align-items: center; gap: 5px; padding: 5px 8px; border: 1px solid; border-radius: 8px; font-size: 10px; }
+.scopeSubjects small { display: block; font-size: 8px; margin-top: 2px; opacity: .85; }
+.scopeSubjectPending { color: #94723d; background: #fffbf3; border-color: #eddfc5 !important; }
+.scopeSubjectReady { color: #386f60; background: #eff8f4; border-color: #d5e8df !important; }
 .chatIdentity { display: flex; gap: 11px; align-items: center; }
 .brandIcon { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 13px; background: #edf2ff; color: #3966d9; }
 .brandIcon .mascot { width: 47px; height: 50px; }
-.brandIcon .mascotStar, .brandIcon .voiceBars { display: none; }
+.brandIcon .voiceBars { display: none; }
 .chatIdentity strong { display: block; font-size: 19px; letter-spacing: -.6px; font-weight: 800; }
 .chatIdentity strong > span, .messageLabel > span, .launcherCopy strong > span { color: #4779e8; margin-left: 1px; }
 .chatIdentity small { display: flex; align-items: center; gap: 5px; font-size: 9px; margin-top: 2px; color: #758197; }
@@ -41,6 +49,9 @@
 .welcome h2 { text-align: center; font-size: clamp(22px, 1.8vw, 27px); font-weight: 730; letter-spacing: -.9px; margin: 10px 0 8px; }
 .welcome h2 > span { color: #df9756; }
 .welcome > p { color: #7b8798; font-size: 12px; line-height: 1.8; text-align: center; max-width: 395px; margin: 0 auto; }
+.welcome.welcomeWaiting > .mascot { width: 100px; height: 96px; margin: 0; }
+.welcomeWaiting { padding-block: 14px; }
+.welcomeWaiting .starterGrid { margin-top: 16px; }
 .starterGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: 100%; max-width: 600px; margin-top: 26px; }
 .starter { display: flex; align-items: center; text-align: left; gap: 10px; min-width: 0; padding: 14px 12px; border: 1px solid #e5eaf1; border-radius: 13px; background: #fff; cursor: pointer; transition: border-color .2s, transform .2s, box-shadow .2s; }
 .starter:hover { transform: translateY(-2px); border-color: #c3d3f2; box-shadow: 0 5px 15px #345a9310; }
@@ -140,7 +151,7 @@
 .companionLabel > span:first-child { width: 4px; height: 4px; background: #dec191; border-radius: 50%; }
 .companionLabel > svg { margin-left: auto; color: #e6bd80; }
 .companionCard > .mascot { margin: 12px auto 2px; width: 205px; height: 183px; }
-.companionCard .mascotHalo { opacity: .06; }
+.companionCard .mascotHalo { opacity: .22; }
 .companionSpeech { position: relative; z-index: 2; width: fit-content; max-width: 100%; font-size: 9px; color: #d6e4f2; text-align: center; border: 1px solid #8aa2bd3d; border-radius: 10px; background: #ffffff0b; padding: 9px 12px; margin: 0 auto 21px; }
 .companionCard h2 { position: relative; z-index: 1; font-size: 25px; line-height: 1.3; letter-spacing: -.7px; font-weight: 550; text-align: center; }
 .companionCard > p { position: relative; z-index: 1; font-size: 9px; line-height: 1.8; color: #9fb5cd; text-align: center; margin-top: 10px; }
@@ -160,10 +171,8 @@
 .mascot_normal { width: 140px; height: 124px; }
 .mascot_large { width: 183px; height: 157px; }
 .mascotHalo { position: absolute; border-radius: 50%; background: radial-gradient(circle, #e4edfb, #f7faff 67%, transparent 68%); width: 90%; height: 90%; left: 5%; bottom: -1%; z-index: -1; }
-.mascotImage { display: block; position: relative; width: 100%; height: 100%; object-fit: contain; padding: 8px; transform-origin: center 80%; filter: drop-shadow(0 6px 8px #123c4520); animation: atlasFloat 5s ease-in-out infinite; }
-.mascot_small .mascotImage { padding: 4px; }
-.mascotStar { display: flex; position: absolute; right: 13%; top: 17%; color: #c9a569; animation: starFloat 4s ease-in-out infinite; }
-.mascot_small .mascotStar { right: 3%; top: 19%; }
+.mascotImage { display: block; position: relative; width: 84%; height: 88%; margin: 4% auto 0; object-fit: contain; padding: 12%; border: 1px solid #e4e9e4; border-radius: 32%; background: linear-gradient(145deg, #fffdf7, #f4f0df); transform-origin: center 80%; filter: drop-shadow(0 6px 10px #123c4514); animation: atlasFloat 6s ease-in-out infinite; }
+.mascot_small .mascotImage { padding: 10%; border-radius: 28%; }
 .mascot_thinking .mascotImage { animation: atlasThink 2.2s ease-in-out infinite; }
 .mascot_talking .mascotImage { animation: atlasTalk .7s ease-in-out infinite; }
 .mascot_listening .mascotImage { animation: atlasListen 2s ease-in-out infinite; }
@@ -208,11 +217,10 @@
 .spin { animation: spin 1s linear infinite; }
 .workspace button:focus-visible, .launcher:focus-visible, .dialogContent button:focus-visible, .dialogContent a:focus-visible, .workspace a:focus-visible { outline: 3px solid #96b8f6; outline-offset: 3px; }
 .workspace button:disabled { cursor: not-allowed; }
-@keyframes atlasFloat { 0%, 100% { transform: translateY(0) rotate(-1deg); } 50% { transform: translateY(-5px) rotate(1deg); } }
-@keyframes starFloat { 0%, 100% { transform: translateY(0) scale(.92); opacity: .65; } 50% { transform: translateY(-5px) scale(1.08); opacity: 1; } }
-@keyframes atlasThink { 0%, 100% { transform: rotate(-5deg) translateY(0); } 50% { transform: rotate(3deg) translateY(-4px); } }
+@keyframes atlasFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+@keyframes atlasThink { 0%, 100% { transform: rotate(-2deg) translateY(0); } 50% { transform: rotate(2deg) translateY(-3px); } }
 @keyframes atlasTalk { 0%, 100% { transform: translateY(0) rotate(-1deg); } 50% { transform: translateY(-3px) rotate(2deg) scaleY(1.015); } }
-@keyframes atlasListen { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(-3deg) translateY(-3px); } }
+@keyframes atlasListen { 0%, 100% { transform: rotate(-2deg); } 50% { transform: rotate(0) translateY(-2px); } }
 @keyframes voiceWave { 0%, 100% { height: 4px; } 50% { height: 13px; } }
 @keyframes thinkingBounce { 0%, 60%, 100% { transform: translateY(0); opacity: .4; } 30% { transform: translateY(-3px); opacity: 1; } }
 @keyframes messageIn { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
@@ -230,7 +238,16 @@
     .chatPanel { min-height: 620px; height: calc(100dvh - 205px); border-radius: 17px; }
     .chatTopbar { min-height: 70px; padding: 13px; }
     .chatScopeControls, .compact .chatScopeControls { padding: 9px 13px; gap: 7px; }
-    .chatScopeControls label, .compact .chatScopeControls label { flex-basis: 130px; }
+    .chatScopeControls label, .compact .chatScopeControls label { flex-basis: 100%; }
+    .chatScopeNotice { flex-wrap: wrap; gap: 6px 10px; }
+    .chatScopeNotice > span { flex-basis: 100%; }
+    .welcome.welcomeWaiting { padding: 8px 14px; }
+    .welcome.welcomeWaiting > .mascot { width: 52px; height: 50px; }
+    .welcomeWaiting .welcomeEyebrow, .welcomeWaiting > p { display: none; }
+    .welcomeWaiting h2 { font-size: 18px; margin: 4px 0; }
+    .welcomeWaiting .starterGrid { margin-top: 8px; gap: 8px; }
+    .welcomeWaiting .starter { padding: 7px 8px; }
+    .welcomeWaiting .starter small { display: none; }
     .chatScopeControls select { font-size: 16px; padding-block: 7px; }
     .brandIcon { width: 33px; height: 33px; border-radius: 11px; }
     .chatIdentity { gap: 8px; }

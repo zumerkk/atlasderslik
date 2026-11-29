@@ -24,7 +24,10 @@ export type AtlasCurriculumTopic = {
 };
 export type AtlasCurriculumScope = {
   studentId?: string; schoolYear: string;
+  selection?: { gradeId?: string; subjectId?: string };
   grades: { id: string; level: number; label: string }[];
+  subjects: { id: string; name: string; gradeId: string; gradeLevel: number; approvedTopicCount: number }[];
+  availability: 'ready' | 'no-active-class' | 'no-subject-assignment' | 'approval-required';
   topics: AtlasCurriculumTopic[]; outcomes: AtlasCurriculumOutcome[];
   approvedSourceOutcomes: AtlasCurriculumTopic[];
 };
@@ -150,6 +153,7 @@ export class AtlasCurriculumService implements OnModuleInit {
       ? await this.teaching.find(identity('teacherId', id(actor))).select('gradeId subjectId').lean().exec() : [];
     let gradeIds: string[] | undefined;
     let activeGrades: any[];
+    let fallbackLevels: number[] = [];
     if (student) {
       const now = new Date();
       const enrollments = await this.enrollments.find({ $and: [identity('studentId', id(student)), activeEnrollmentAccess(now)] })
@@ -165,6 +169,8 @@ export class AtlasCurriculumService implements OnModuleInit {
         const profileLevel = Number(student.grade);
         if (!Number.isInteger(profileLevel) || profileLevel < 1 || profileLevel > 12 || profileLevel !== levels[0]) throw new BadRequestException('Öğrencinin profil sınıfı ile aktif sınıf kayıtları uyuşmuyor. Kurumun doğrulaması gerekir.');
       }
+      fallbackLevels = activeGrades.filter(grade => enrollments.some(row => id(row.gradeId) === id(grade)
+        && (row.accessSource === undefined || row.accessSource === 'manual') && hasAtlasEnrollmentAccess(row, now))).map(grade => Number(grade.level));
       if (actor.role === UserRole.TEACHER) {
         activeGrades = activeGrades.filter(grade => assignments.some(assignment => id(assignment.gradeId) === id(grade)));
         if (!activeGrades.length) throw new ForbiddenException('Bu öğrencinin sınıfında yetkiniz yok.');
@@ -174,15 +180,53 @@ export class AtlasCurriculumService implements OnModuleInit {
       activeGrades = await this.grades.find({ isActive: true, ...(gradeIds ? { _id: { $in: gradeIds.filter(Types.ObjectId.isValid).map(g => new Types.ObjectId(g)) } } : {}) }).select('_id level label').lean().exec();
       activeGrades = activeGrades.filter(grade => validGradeLevel(grade.level));
     }
-    return { actor, student, assignments, grades: activeGrades };
+    return { actor, student, assignments, grades: activeGrades, fallbackLevels };
   }
 
-  async resolve(userId: string, studentId?: string, topicId?: string): Promise<AtlasCurriculumScope> {
+  private async subjectChoices(access: Awaited<ReturnType<AtlasCurriculumService['authorization']>>): Promise<AtlasCurriculumScope['subjects']> {
+    if (!access.grades.length) return [];
+    const candidates = await this.subjects.find({ isActive: true, $expr: { $in: [
+      { $convert: { input: '$gradeLevel', to: 'double', onError: null, onNull: null } },
+      [...new Set(access.grades.map(grade => Number(grade.level)))],
+    ] } }).select('_id name gradeId gradeLevel isActive').lean().exec();
+    const bindings = access.actor.role === UserRole.TEACHER ? access.assignments : access.student
+      ? await this.teaching.find({ $or: access.grades.map(grade => identity('gradeId', id(grade))) }).select('gradeId subjectId').lean().exec() : [];
+    const choices: AtlasCurriculumScope['subjects'] = [];
+    for (const grade of access.grades) for (const subject of candidates) {
+      if (!Types.ObjectId.isValid(id(subject)) || !subjectMatchesGrade(subject, grade)) continue;
+      const assigned = bindings.some(binding => id(binding.gradeId) === id(grade) && id(binding.subjectId) === id(subject));
+      if (access.actor.role === UserRole.TEACHER && !assigned) continue;
+      if (access.student && access.actor.role !== UserRole.TEACHER && subject.gradeId == null
+        && !assigned && !access.fallbackLevels.includes(Number(grade.level))) continue;
+      choices.push({ id: id(subject), name: subject.name, gradeId: id(grade), gradeLevel: Number(grade.level), approvedTopicCount: 0 });
+    }
+    return choices;
+  }
+
+  async resolve(userId: string, studentId?: string, topicId?: string, selection?: { gradeId?: string; subjectId?: string }): Promise<AtlasCurriculumScope> {
     const access = await this.authorization(userId, studentId);
     const schoolYear = atlasAcademicYear();
-    const scope: AtlasCurriculumScope = { ...(access.student ? { studentId: id(access.student) } : {}), schoolYear, grades: access.grades.map(g => ({ id: id(g), level: g.level, label: g.label })), topics: [], outcomes: [], approvedSourceOutcomes: [] };
+    const scope: AtlasCurriculumScope = { ...(access.student ? { studentId: id(access.student) } : {}), schoolYear, grades: access.grades.map(g => ({ id: id(g), level: g.level, label: g.label })), subjects: [], availability: 'no-active-class', topics: [], outcomes: [], approvedSourceOutcomes: [] };
     if (topicId) this.objectId(topicId);
+    if (selection?.gradeId) {
+      this.objectId(selection.gradeId);
+      if (!access.grades.some(grade => id(grade) === selection.gradeId)) throw new ForbiddenException('Bu sınıf için müfredat erişiminiz yok.');
+    }
+    if (selection?.subjectId) this.objectId(selection.subjectId);
+    scope.subjects = await this.subjectChoices(access);
+    const narrowed = !!(selection?.gradeId || selection?.subjectId);
+    const selectedPairs = scope.subjects.filter(subject => (!selection?.gradeId || subject.gradeId === selection.gradeId)
+      && (!selection?.subjectId || subject.id === selection.subjectId));
+    if (selection?.subjectId && !selectedPairs.length) throw new ForbiddenException('Bu sınıf ve ders için müfredat erişiminiz yok.');
+    if (narrowed) scope.selection = { ...(selection?.gradeId ? { gradeId: selection.gradeId } : {}), ...(selection?.subjectId ? { subjectId: selection.subjectId } : {}) };
     const entryFilter: any = { status: 'approved', schoolYear, gradeId: { $in: access.grades.map(g => g._id) }, ...(topicId ? { topicId: new Types.ObjectId(topicId) } : {}) };
+    if (narrowed) {
+      if (selection?.gradeId) entryFilter.gradeId = new Types.ObjectId(selection.gradeId);
+      if (selection?.subjectId) entryFilter.subjectId = new Types.ObjectId(selection.subjectId);
+      // Apply genuine class/subject pairs before the result limit; selection can
+      // narrow an existing authorization but cannot manufacture a new one.
+      entryFilter.$and = [{ $or: selectedPairs.length ? selectedPairs.map(pair => ({ gradeId: new Types.ObjectId(pair.gradeId), subjectId: new Types.ObjectId(pair.id) })) : [{ _id: { $exists: false } }] }];
+    }
     if (access.actor.role === UserRole.TEACHER) {
       // Apply subject permissions before the database limit, so unrelated school
       // approvals cannot consume the teacher's 200-entry authorized scope budget.
@@ -202,6 +246,12 @@ export class AtlasCurriculumService implements OnModuleInit {
       scope.outcomes.push(...outcomes);
     }
     scope.approvedSourceOutcomes = scope.topics;
+    // Availability metadata never supplies outcomes or authorizes a model call.
+    // Display actual courses before curriculum review without opening parallel cohorts.
+    if (access.grades.length) {
+      for (const subject of scope.subjects) subject.approvedTopicCount = scope.topics.filter(topic => topic.subjectId === subject.id && topic.gradeId === subject.gradeId).length;
+      scope.availability = scope.outcomes.length ? 'ready' : scope.subjects.length ? 'approval-required' : 'no-subject-assignment';
+    }
     if (topicId && !scope.topics.length) {
       // Never disclose whether an inaccessible topic exists or has an approval.
       throw new ForbiddenException('Bu konu için sınıfınıza ve ders yetkinize uygun onaylı müfredat yok.');
@@ -209,8 +259,8 @@ export class AtlasCurriculumService implements OnModuleInit {
     return scope;
   }
 
-  async requireScope(userId: string, studentId?: string, topicId?: string) {
-    const scope = await this.resolve(userId, studentId, topicId);
+  async requireScope(userId: string, studentId?: string, topicId?: string, selection?: { gradeId?: string; subjectId?: string }) {
+    const scope = await this.resolve(userId, studentId, topicId, selection);
     if (!scope.outcomes.length) throw new BadRequestException('Sınıfınız için resmî kaynaklı müfredat henüz onaylanmamış. Yönetici onayı gerekir.');
     return scope;
   }
@@ -222,7 +272,7 @@ export class AtlasCurriculumService implements OnModuleInit {
 
   async isCurrent(userId: string, scope: AtlasCurriculumScope) {
     try {
-      const current = await this.resolve(userId, scope.studentId, scope.topics.length === 1 ? scope.topics[0].id : undefined);
+      const current = await this.resolve(userId, scope.studentId, scope.topics.length === 1 ? scope.topics[0].id : undefined, scope.selection);
       return scope.topics.length > 0 && current.schoolYear === scope.schoolYear && current.studentId === scope.studentId && scope.topics.every(topic => current.topics.some(candidate => candidate.id === topic.id && candidate.gradeId === topic.gradeId && JSON.stringify(candidate) === JSON.stringify(topic)));
     } catch (error) {
       // A revoked selected topic or changed student enrollment is a stale scope,

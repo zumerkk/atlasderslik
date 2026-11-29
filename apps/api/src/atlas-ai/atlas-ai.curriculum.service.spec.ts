@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { Types } from 'mongoose';
+import { createRequire } from 'node:module';
 import { UserRole } from '@repo/shared';
 import { AtlasCurriculumService, atlasAcademicYear, curriculumContentHash, isOfficialCurriculumSource } from './atlas-ai.curriculum.service';
 
@@ -9,6 +10,7 @@ const gradeId = new Types.ObjectId('507f1f77bcf86cd799439013');
 const subjectId = new Types.ObjectId('507f1f77bcf86cd799439014');
 const topicId = new Types.ObjectId('507f1f77bcf86cd799439015');
 const unitId = new Types.ObjectId('507f1f77bcf86cd799439016');
+const sift = createRequire(require.resolve('mongoose'))('sift').default as (filter: any) => (row: any) => boolean;
 const query = (value: any) => { const chain: any = { exec: jest.fn().mockResolvedValue(value) }; for (const key of ['select', 'lean', 'limit', 'sort']) chain[key] = jest.fn(() => chain); return chain; };
 const model = () => ({ findById: jest.fn((_id?: any) => query(null)), find: jest.fn((_filter?: any) => query([])), findOneAndUpdate: jest.fn((_filter?: any, _data?: any, _options?: any) => query(null)), exists: jest.fn().mockResolvedValue(false) });
 
@@ -40,6 +42,175 @@ describe('AtlasCurriculumService server-enforced boundary', () => {
     approved.contentHash = curriculumContentHash(approved);
     approved.approvedHash = approved.contentHash;
   }
+
+  it('shows the actual class and active subjects before approval without granting educational access or exposing meetings', async () => {
+    ai.isOpenAiConfigured = false;
+    entries.find.mockReturnValue(query([]));
+    subjects.find.mockReturnValue(query([{ _id: subjectId, name: 'Matematik', gradeId, gradeLevel: 8, isActive: true,
+      zoomUrl: 'NEVER_SEND_MEETING_URL', zoomMeetingId: 'NEVER_SEND_MEETING_ID', zoomPasscode: 'NEVER_SEND_MEETING_PASSCODE' }]));
+    const scope = await service.resolve(actorId);
+    expect(scope.grades).toEqual([{ id: String(gradeId), level: 8, label: 'A' }]);
+    expect(scope.subjects).toEqual([{ id: String(subjectId), name: 'Matematik', gradeId: String(gradeId), gradeLevel: 8, approvedTopicCount: 0 }]);
+    expect(scope.availability).toBe('approval-required');
+    expect(scope.topics).toEqual([]);
+    expect(scope.outcomes).toEqual([]);
+    expect(JSON.stringify(scope)).not.toContain('NEVER_SEND_');
+    await expect(service.requireScope(actorId)).rejects.toBeInstanceOf(BadRequestException);
+    expect(ai.chatStructured).not.toHaveBeenCalled();
+  });
+
+  it('counts only independently validated approvals on the matching class and subject', async () => {
+    subjects.find.mockReturnValue(query([{ _id: subjectId, name: 'Matematik', gradeId, gradeLevel: 8, isActive: true }]));
+    const scope = await service.resolve(actorId);
+    expect(scope.availability).toBe('ready');
+    expect(scope.subjects[0].approvedTopicCount).toBe(1);
+    approved.approvedHash = 'changed-after-review';
+    const stale = await service.resolve(actorId);
+    expect(stale.availability).toBe('approval-required');
+    expect(stale.subjects[0].approvedTopicCount).toBe(0);
+    expect(stale.outcomes).toEqual([]);
+  });
+
+  it('does not display foreign-cohort, inactive, wrong-level or unassigned paid-only global subjects', async () => {
+    const sid = (suffix: number) => new Types.ObjectId(`507f1f77bcf86cd7994390${suffix}`);
+    entries.find.mockReturnValue(query([]));
+    enrollments.find.mockReturnValue(query([{ gradeId, accessSource: 'package', packageGrants: [
+      { environment: 'live', startsAt: new Date(Date.now() - 10000), unlimited: true },
+    ] }]));
+    subjects.find.mockReturnValue(query([
+      { _id: subjectId, name: 'Global atanmış', gradeLevel: 8, isActive: true },
+      { _id: sid(31), name: 'Sınıfa bağlı', gradeId, gradeLevel: 8, isActive: true },
+      { _id: sid(32), name: 'Global atamasız', gradeLevel: 8, isActive: true },
+      { _id: sid(33), name: 'Yabancı sınıf', gradeId: sid(39), gradeLevel: 8, isActive: true },
+      { _id: sid(34), name: 'Kapalı', gradeId, gradeLevel: 8, isActive: false },
+      { _id: sid(35), name: 'Yanlış seviye', gradeLevel: 7, isActive: true },
+    ]));
+    teaching.find.mockReturnValue(query([{ gradeId, subjectId }, { gradeId, subjectId: sid(33) }, { gradeId: sid(39), subjectId: sid(32) }]));
+    const scope = await service.resolve(actorId);
+    expect(scope.subjects.map(subject => subject.id)).toEqual([String(subjectId), String(sid(31))]);
+    expect(scope.availability).toBe('approval-required');
+    expect(scope.outcomes).toEqual([]);
+  });
+
+  it.each(['manual', undefined])('preserves independent %s institution fallback in subject metadata', async source => {
+    entries.find.mockReturnValue(query([]));
+    enrollments.find.mockReturnValue(query([{ gradeId, accessSource: source }]));
+    subjects.find.mockReturnValue(query([{ _id: subjectId, name: 'Ortak İngilizce', gradeLevel: 8, isActive: true }]));
+    const scope = await service.resolve(actorId);
+    expect(scope.subjects).toEqual([{ id: String(subjectId), name: 'Ortak İngilizce', gradeId: String(gradeId), gradeLevel: 8, approvedTopicCount: 0 }]);
+    expect(scope.availability).toBe('approval-required');
+  });
+
+  it('reports missing subject assignment for a valid paid class without inferring access from the level', async () => {
+    entries.find.mockReturnValue(query([]));
+    enrollments.find.mockReturnValue(query([{ gradeId, accessSource: 'package', packageGrants: [
+      { environment: 'live', startsAt: new Date(Date.now() - 10000), unlimited: true },
+    ] }]));
+    subjects.find.mockReturnValue(query([{ _id: subjectId, name: 'Atamasız ortak ders', gradeLevel: 8, isActive: true }]));
+    const scope = await service.resolve(actorId);
+    expect(scope.grades).toHaveLength(1);
+    expect(scope.subjects).toEqual([]);
+    expect(scope.availability).toBe('no-subject-assignment');
+  });
+
+  it('shows each genuine teacher class/subject pair separately and filters foreign or unassigned subjects', async () => {
+    const otherGrade = new Types.ObjectId('507f1f77bcf86cd799439017');
+    const foreignSubject = new Types.ObjectId('507f1f77bcf86cd799439018');
+    users.findById.mockReturnValue(query({ _id: actorId, role: UserRole.TEACHER, isActive: true }));
+    grades.find.mockReturnValue(query([{ _id: gradeId, level: 8, label: 'A' }, { _id: otherGrade, level: 8, label: 'B' }]));
+    teaching.find.mockReturnValue(query([{ gradeId, subjectId }, { gradeId: otherGrade, subjectId }, { gradeId, subjectId: foreignSubject }]));
+    subjects.find.mockReturnValue(query([
+      { _id: subjectId, name: 'Ortak İngilizce', gradeLevel: '8', isActive: true },
+      { _id: foreignSubject, name: 'Yabancı sınıfa bağlı', gradeId: otherGrade, gradeLevel: 8, isActive: true },
+      { _id: new Types.ObjectId(), name: 'Yetki dışı', gradeLevel: 8, isActive: true },
+    ]));
+    entries.find.mockReturnValue(query([]));
+    const scope = await service.resolve(actorId);
+    expect(scope.subjects.map(subject => [subject.id, subject.gradeId])).toEqual([
+      [String(subjectId), String(gradeId)], [String(subjectId), String(otherGrade)],
+    ]);
+    expect(scope.availability).toBe('approval-required');
+  });
+
+  it.each([UserRole.ADMIN, UserRole.TEACHER])('reports an empty authorized %s scope without querying other classes subjects', async role => {
+    users.findById.mockReturnValue(query({ _id: actorId, role, isActive: true }));
+    grades.find.mockReturnValue(query([]));
+    entries.find.mockReturnValue(query([]));
+    const scope = await service.resolve(actorId);
+    expect(scope).toMatchObject({ grades: [], subjects: [], topics: [], outcomes: [], availability: 'no-active-class' });
+    expect(subjects.find).not.toHaveBeenCalled();
+    expect(ai.chatStructured).not.toHaveBeenCalled();
+  });
+
+  it('selects every approved topic of a course rather than silently choosing its first unit', async () => {
+    const otherTopicId = new Types.ObjectId('507f1f77bcf86cd799439019');
+    const second = { ...approved, _id: new Types.ObjectId(), topicId: otherTopicId, topicName: 'İkinci onaylı konu' };
+    second.contentHash = curriculumContentHash(second); second.approvedHash = second.contentHash;
+    subjects.find.mockReturnValue(query([{ _id: subjectId, name: 'Matematik', gradeId, gradeLevel: 8, isActive: true }]));
+    topics.findById.mockImplementation(key => query({ _id: key, name: String(key) === String(topicId) ? approved.topicName : second.topicName, unitId }));
+    entries.find.mockImplementation(filter => query([approved, second].filter(sift(filter))));
+    const scope = await service.requireScope(actorId, undefined, undefined, { gradeId: String(gradeId), subjectId: String(subjectId) });
+    expect(scope.selection).toEqual({ gradeId: String(gradeId), subjectId: String(subjectId) });
+    expect(scope.topics.map(topic => topic.id)).toEqual([String(topicId), String(otherTopicId)]);
+    expect(scope.subjects[0].approvedTopicCount).toBe(2);
+    expect(scope.availability).toBe('ready');
+    expect(ai.chatStructured).not.toHaveBeenCalled();
+  });
+
+  it('narrows the actual approval database query before its 201-entry limit', async () => {
+    const otherSubject = new Types.ObjectId('507f1f77bcf86cd799439018');
+    users.findById.mockReturnValue(query({ _id: actorId, role: UserRole.ADMIN, isActive: true }));
+    subjects.find.mockReturnValue(query([
+      { _id: subjectId, name: 'Matematik', gradeId, gradeLevel: 8, isActive: true },
+      { _id: otherSubject, name: 'İngilizce', gradeId, gradeLevel: 8, isActive: true },
+    ]));
+    const all = [approved, ...Array.from({ length: 201 }, () => ({ ...approved, _id: new Types.ObjectId(), subjectId: otherSubject }))];
+    entries.find.mockImplementation(filter => query(all.filter(sift(filter))));
+    const scope = await service.requireScope(actorId, undefined, undefined, { gradeId: String(gradeId), subjectId: String(subjectId) });
+    expect(scope.topics).toHaveLength(1);
+    expect(entries.find).toHaveBeenCalledWith(expect.objectContaining({ gradeId, subjectId }));
+    expect(entries.find.mock.results[0].value.limit).toHaveBeenCalledWith(201);
+  });
+
+  it.each([
+    { gradeId: '507f1f77bcf86cd799439099' },
+    { subjectId: '507f1f77bcf86cd799439099' },
+    { gradeId: String(gradeId), subjectId: '507f1f77bcf86cd799439099' },
+  ])('rejects foreign class or subject selections before reading approvals (%p)', async selection => {
+    subjects.find.mockReturnValue(query([{ _id: subjectId, name: 'Matematik', gradeId, gradeLevel: 8, isActive: true }]));
+    await expect(service.resolve(actorId, undefined, undefined, selection)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(entries.find).not.toHaveBeenCalled();
+    expect(ai.chatStructured).not.toHaveBeenCalled();
+  });
+
+  it('does not rescue a foreign declared subject through an inconsistent teacher assignment', async () => {
+    const otherGrade = new Types.ObjectId('507f1f77bcf86cd799439017');
+    users.findById.mockReturnValue(query({ _id: actorId, role: UserRole.TEACHER, isActive: true }));
+    teaching.find.mockReturnValue(query([{ gradeId, subjectId }]));
+    subjects.find.mockReturnValue(query([{ _id: subjectId, name: 'Matematik', gradeId: otherGrade, gradeLevel: 8, isActive: true }]));
+    await expect(service.resolve(actorId, undefined, undefined, { gradeId: String(gradeId), subjectId: String(subjectId) })).rejects.toBeInstanceOf(ForbiddenException);
+    expect(entries.find).not.toHaveBeenCalled();
+  });
+
+  it('allows choosing a real unapproved course for metadata but never for educational generation', async () => {
+    subjects.find.mockReturnValue(query([{ _id: subjectId, name: 'Matematik', gradeId, gradeLevel: 8, isActive: true }]));
+    entries.find.mockReturnValue(query([]));
+    const selection = { gradeId: String(gradeId), subjectId: String(subjectId) };
+    expect(await service.resolve(actorId, undefined, undefined, selection)).toMatchObject({ availability: 'approval-required', selection, topics: [], outcomes: [] });
+    await expect(service.requireScope(actorId, undefined, undefined, selection)).rejects.toBeInstanceOf(BadRequestException);
+    expect(ai.chatStructured).not.toHaveBeenCalled();
+  });
+
+  it('rechecks the selected class and course when releasing generated content', async () => {
+    subjects.find.mockReturnValue(query([{ _id: subjectId, name: 'Matematik', gradeId, gradeLevel: 8, isActive: true }]));
+    const selection = { gradeId: String(gradeId), subjectId: String(subjectId) };
+    const scope = await service.requireScope(actorId, undefined, undefined, selection);
+    const resolve = jest.spyOn(service, 'resolve');
+    expect(await service.isCurrent(actorId, scope)).toBe(true);
+    expect(resolve).toHaveBeenCalledWith(actorId, actorId, String(topicId), selection);
+    subjects.find.mockReturnValue(query([]));
+    expect(await service.isCurrent(actorId, scope)).toBe(false);
+  });
 
   it('routes current and historical photos plus every content review to the server review model', async () => {
     const scope = await service.requireScope(actorId);

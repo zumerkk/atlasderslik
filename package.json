@@ -14,7 +14,8 @@
     "dev": "turbo dev",
     "lint": "turbo lint",
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
-    "verify:video-library": "node scripts/verify-video-library.cjs"
+    "verify:video-library": "node scripts/verify-video-library.cjs",
+    "verify:atlas-activation": "node scripts/verify-atlas-activation.cjs"
   },
   "devDependencies": {
     "@types/node": "latest",

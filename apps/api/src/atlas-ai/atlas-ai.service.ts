@@ -57,6 +57,7 @@ import { AtlasSavedPlanService } from './atlas-ai.saved-plan.service';
 import { AtlasCurriculumService, AtlasCurriculumScope, atlasRequestData } from './atlas-ai.curriculum.service';
 import { ATLAS_DIAGRAM_FACTORY, assertAtlasOutputReview, atlasReviewedTopics } from './atlas-ai.output-review';
 import type { AtlasDiagramFactory } from './atlas-ai.output-review';
+import { atlasFixedGreeting } from './atlas-ai.greeting';
 
 type Action = { label: string; href: string };
 const ACTIONS: Partial<Record<UserRole, Action[]>> = {
@@ -207,6 +208,8 @@ export class AtlasAiService {
     generatedImage?: { dataUrl: string; alt: string };
   }> {
     const user = await this.actor(userId);
+    const greeting = atlasFixedGreeting(body);
+    if (greeting) return { reply: greeting, actions: [], contextUpdatedAt: new Date().toISOString() };
     this.ai.requireConfigured();
     if (!this.ai.isOpenAiConfigured) throw new ServiceUnavailableException('AtlasAI için OpenAI bağlantısı gerekir. Yönetici anahtarı sunucuya bağlamalı.');
     if (
@@ -222,7 +225,9 @@ export class AtlasAiService {
     let scope: AtlasCurriculumScope | undefined;
     let matchedOutcomeIds: string[] = [];
     if (!productHelp) {
-      scope = await this.curriculum.requireScope(userId, body.studentId, body.topicId);
+      scope = body.gradeId || body.subjectId
+        ? await this.curriculum.requireScope(userId, body.studentId, body.topicId, { gradeId: body.gradeId, subjectId: body.subjectId })
+        : await this.curriculum.requireScope(userId, body.studentId, body.topicId);
       const decision = await this.curriculum.assertRequest(scope, body);
       if (!decision.allowed) return { reply: decision.reason, actions: [], contextUpdatedAt };
       matchedOutcomeIds = decision.matchedOutcomeIds;

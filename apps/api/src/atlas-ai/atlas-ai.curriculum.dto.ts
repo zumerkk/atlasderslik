@@ -5,6 +5,7 @@ export class AtlasCurriculumQueryDto {
   @IsOptional() @IsMongoId() studentId?: string;
   @IsOptional() @IsMongoId() topicId?: string;
   @IsOptional() @IsMongoId() gradeId?: string;
+  @IsOptional() @IsMongoId() subjectId?: string;
 }
 
 export class AtlasCurriculumOutcomeDto {

@@ -83,6 +83,14 @@ class AtlasHistoryImagesValidator implements ValidatorConstraintInterface {
 export class AtlasChatDto {
   @IsOptional()
   @IsMongoId()
+  gradeId?: string;
+
+  @IsOptional()
+  @IsMongoId()
+  subjectId?: string;
+
+  @IsOptional()
+  @IsMongoId()
   studentId?: string;
 
   @IsOptional()
