@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { apiGet, apiPatch, apiPost } from "@/lib/api";
 import { atlasCurriculumPreset } from "./atlas-curriculum-presets";
 
-type Entry = { _id: string; gradeId: string; schoolYear: string; version: string; program: string; sourceUrl: string; sourceTitle: string; sourceLocator: string; outcomes: { code: string; text: string }[]; status: string; contentHash: string; reviewNote: string; approvedAt?: string };
+type Entry = { _id: string; gradeId: string; schoolYear: string; version: string; program: string; sourceUrl: string; sourceTitle: string; sourceLocator: string; sourceContext?: string; outcomes: { code: string; text: string }[]; status: string; contentHash: string; reviewNote: string; approvedAt?: string };
 type Grade = { _id: string; level: number; label: string; isActive: boolean };
 
 export function AtlasCurriculumReview({ topic, gradeLevel, onClose }: { topic: { _id: string; name: string }; gradeLevel: number; onClose: () => void }) {
@@ -21,11 +21,15 @@ export function AtlasCurriculumReview({ topic, gradeLevel, onClose }: { topic: {
   const [sourceUrl, setSourceUrl] = useState("");
   const [sourceTitle, setSourceTitle] = useState("");
   const [sourceLocator, setSourceLocator] = useState("");
+  const [sourceContext, setSourceContext] = useState("");
   const [outcomes, setOutcomes] = useState("");
   const [reviewNote, setReviewNote] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const entry = entries.find(e => e.gradeId === gradeId && e.schoolYear === year);
+  const entryOutcomes = entry?.outcomes.map(o => `${o.code} | ${o.text.replace(/\s*\n\s*/g, " ")}`).join("\n") || "";
+  const unsaved = !!entry && (version !== entry.version || program !== entry.program || sourceUrl !== entry.sourceUrl
+    || sourceTitle !== entry.sourceTitle || sourceLocator !== entry.sourceLocator || sourceContext !== (entry.sourceContext || "") || outcomes !== entryOutcomes);
   const expectedProgram = subject?.expectedProgram;
   const preset = subject ? atlasCurriculumPreset(subject.name, subject.gradeLevel, topic.name, year, expectedProgram) : undefined;
   const selectClass = "flex h-11 w-full rounded-xl border border-input bg-background px-4 py-2 text-sm";
@@ -58,9 +62,15 @@ export function AtlasCurriculumReview({ topic, gradeLevel, onClose }: { topic: {
   }, [gradeLevel, reload]);
 
   useEffect(() => {
-    setVersion(entry?.version || ""); setProgram(entry?.program || expectedProgram || "");
-    setSourceUrl(entry?.sourceUrl || ""); setSourceTitle(entry?.sourceTitle || ""); setSourceLocator(entry?.sourceLocator || "");
-    setOutcomes(entry?.outcomes.map(o => `${o.code} | ${o.text.replace(/\s*\n\s*/g, " ")}`).join("\n") || ""); setReviewNote("");
+    let current = true;
+    queueMicrotask(() => {
+      if (!current) return;
+      setVersion(entry?.version || ""); setProgram(entry?.program || expectedProgram || "");
+      setSourceUrl(entry?.sourceUrl || ""); setSourceTitle(entry?.sourceTitle || ""); setSourceLocator(entry?.sourceLocator || "");
+      setSourceContext(entry?.sourceContext || "");
+      setOutcomes(entry?.outcomes.map(o => `${o.code} | ${o.text.replace(/\s*\n\s*/g, " ")}`).join("\n") || ""); setReviewNote("");
+    });
+    return () => { current = false; };
   }, [entry, expectedProgram]);
 
   function fillOfficialDraft() {
@@ -68,6 +78,7 @@ export function AtlasCurriculumReview({ topic, gradeLevel, onClose }: { topic: {
     const draft = preset.payload;
     setVersion(draft.version); setProgram(draft.program); setSourceUrl(draft.sourceUrl);
     setSourceTitle(draft.sourceTitle); setSourceLocator(draft.sourceLocator);
+    setSourceContext("");
     setOutcomes(draft.outcomes.map(outcome => `${outcome.code} | ${outcome.text.replace(/\s*\n\s*/g, " ")}`).join("\n"));
     setReviewNote("");
     setMessage("Resmî kaynak taslağı forma aktarıldı. Belgedeki sayfayı ve açıklamaları kontrol ettikten sonra taslağı kaydedin. Onay adımı ayrıca tamamlanır.");
@@ -81,7 +92,7 @@ export function AtlasCurriculumReview({ topic, gradeLevel, onClose }: { topic: {
         if (split <= 0 || !line.slice(split + 1).trim()) throw new Error("Her satırda resmî çıktı kodu | açıklaması olmalı.");
         return { code: line.slice(0, split).trim(), text: line.slice(split + 1).trim() };
       });
-      const response = await apiPost("/atlas-ai/curriculum/draft", { topicId: topic._id, gradeId, schoolYear: year, version, program, sourceUrl, sourceTitle, sourceLocator, outcomes: parsed });
+      const response = await apiPost("/atlas-ai/curriculum/draft", { topicId: topic._id, gradeId, schoolYear: year, version, program, sourceUrl, sourceTitle, sourceLocator, sourceContext, outcomes: parsed });
       const data = await response.json();
       if (!response.ok) throw new Error(Array.isArray(data.message) ? data.message.join(" ") : data.message || "Taslak kaydedilemedi.");
       await reload(); setMessage("Taslak kaydedildi. Resmî belgeyi inceleyip aşağıdaki onay adımını tamamlayın.");
@@ -115,10 +126,12 @@ export function AtlasCurriculumReview({ topic, gradeLevel, onClose }: { topic: {
       {expectedProgram && program && program !== expectedProgram && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-900">Seçili program bu dersin güncel programıyla eşleşmiyor. Resmî kaynağı inceleyerek programı düzeltin ve taslağı yeniden kaydedin.</p>}
       <label className="space-y-1 text-sm">Resmî kaynak bağlantısı<Input value={sourceUrl} onChange={e => setSourceUrl(e.target.value)} placeholder="https://…meb.gov.tr/… (ilgili program belgesi)" maxLength={2000} /></label>
       <div className="grid gap-3 sm:grid-cols-2"><label className="space-y-1 text-sm">Belge adı<Input value={sourceTitle} onChange={e => setSourceTitle(e.target.value)} maxLength={200} /></label><label className="space-y-1 text-sm">Sayfa / bölüm / öğrenme çıktısı konumu<Input value={sourceLocator} onChange={e => setSourceLocator(e.target.value)} placeholder="Örn. belgedeki sayfa ve ünite" maxLength={200} /></label></div>
+      <label className="space-y-1 text-sm">Ünitenin ortak kapsamı ve sınırları<textarea className="min-h-32 w-full rounded-xl border p-3 text-sm" value={sourceContext} onChange={e => setSourceContext(e.target.value)} maxLength={12000} placeholder="Varsa tüm kazanımlarla birlikte korunması gereken resmî içerik çerçevesi, hedef sözcükler, dilbilgisi ve kapsam sınırları" /></label>
+      <p className="text-xs text-muted-foreground">Bu ortak açıklama onayın parçasıdır ve her ilgili kazanımla birlikte kullanılır. Yalnız resmî kaynakta doğrulanan metni girin; gerekli sınırları kısaltarak çıkarmayın.</p>
       <label className="space-y-1 text-sm">Resmî öğrenme çıktıları<textarea className="min-h-40 w-full rounded-xl border p-3 text-sm" value={outcomes} onChange={e => setOutcomes(e.target.value)} placeholder="Her satır: resmî çıktı kodu | belgedeki açıklaması" /></label>
       <p className="text-xs text-muted-foreground">Her satıra resmî kod | açıklaması biçiminde bir kazanım yazın. Kazanıma ait kapsam açıklamalarını da aynı satırda koruyun. Kodları veya kazanımları tahmin etmeyin. Sınıf, ders ve konu eşleşmesini resmî belgeden kontrol edin. Taslak yeniden kaydedilirse önceki onay kalkar.</p>
       <Button onClick={save} disabled={busy || !expectedProgram || program !== expectedProgram || !gradeId || !version.trim() || !sourceUrl.trim() || !sourceTitle.trim() || !sourceLocator.trim() || !outcomes.trim()}>Taslağı kaydet</Button>
-      {entry && <div className="space-y-3 rounded-xl border p-4"><p className="text-sm font-semibold">Durum: {entry.status === "approved" ? "Onaylı" : entry.status === "revoked" ? "Onayı kaldırılmış" : "İnceleme bekliyor"}</p><a className="break-all text-sm text-primary underline" href={entry.sourceUrl} target="_blank" rel="noreferrer">Kaydedilen resmî belgeyi aç</a><p className="text-sm">Onay, son kaydedilen taslağa uygulanır. Sınıfı, sürümü ve tüm çıktıların belgeyle birebir eşleştiğini kontrol edin.</p><label className="block space-y-1 text-sm">İnceleme notu<Input value={reviewNote} onChange={e => setReviewNote(e.target.value)} placeholder="Kontrol edilen belge, bölüm ve uygunluk" maxLength={1000} /></label><div className="flex flex-wrap gap-2">{entry.status === "draft" && <Button disabled={busy || !expectedProgram || entry.program !== expectedProgram || !reviewNote.trim()} onClick={() => review("approve")}>Resmî belgeyi kontrol ettim, onayla</Button>}{entry.status === "approved" && <Button variant="destructive" disabled={busy || !reviewNote.trim()} onClick={() => review("revoke")}>Onayı kaldır</Button>}</div></div>}
+      {entry && <div className="space-y-3 rounded-xl border p-4"><p className="text-sm font-semibold">Durum: {entry.status === "approved" ? "Onaylı" : entry.status === "revoked" ? "Onayı kaldırılmış" : "İnceleme bekliyor"}</p><a className="break-all text-sm text-primary underline" href={entry.sourceUrl} target="_blank" rel="noreferrer">Kaydedilen resmî belgeyi aç</a><p className="text-sm">Onay, son kaydedilen taslağa uygulanır. Sınıfı, sürümü ve tüm çıktıların belgeyle birebir eşleştiğini kontrol edin.</p>{unsaved && <p role="status" className="text-sm text-amber-800">Formdaki değişiklikleri inceleme öncesinde taslak olarak kaydedin.</p>}<label className="block space-y-1 text-sm">İnceleme notu<Input value={reviewNote} onChange={e => setReviewNote(e.target.value)} placeholder="Kontrol edilen belge, bölüm ve uygunluk" maxLength={1000} /></label><div className="flex flex-wrap gap-2">{entry.status === "draft" && <Button disabled={busy || unsaved || !expectedProgram || entry.program !== expectedProgram || !reviewNote.trim()} onClick={() => review("approve")}>Resmî belgeyi kontrol ettim, onayla</Button>}{entry.status === "approved" && <Button variant="destructive" disabled={busy || !reviewNote.trim()} onClick={() => review("revoke")}>Onayı kaldır</Button>}</div></div>}
       {message && <p role="status" className="rounded-xl border p-3 text-sm">{message}</p>}
     </DialogContent>
   </Dialog>;

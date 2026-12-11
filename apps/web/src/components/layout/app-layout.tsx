@@ -7,6 +7,7 @@ import { AppTopbar } from "./app-topbar";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { AtlasAIProvider } from "@/components/atlas-ai/atlas-ai-provider";
 import { Sparkles } from "lucide-react";
+import { ATLAS_MASCOT_ICON } from "@/lib/atlas-brand";
 
 interface AppLayoutProps {
     children: React.ReactNode;
@@ -26,9 +27,10 @@ export function AppLayout({
     const [collapsed, setCollapsed] = useState(false);
     const [mobileOpen, setMobileOpen] = useState(false);
     const atlasHref = `/${role.toLowerCase()}/atlas-ai`;
-    const enhancedSidebarLinks = sidebarLinks.some((link) => link.href === atlasHref)
+    const linksWithAtlas = sidebarLinks.some((link) => link.href === atlasHref)
         ? sidebarLinks
         : [...sidebarLinks.slice(0, 1), { title: "AtlasAI", href: atlasHref, icon: Sparkles, badge: "YENİ" }, ...sidebarLinks.slice(1)];
+    const enhancedSidebarLinks = linksWithAtlas.map(link => link.href === atlasHref ? { ...link, imageSrc: ATLAS_MASCOT_ICON } : link);
 
     return (
         <AuthGuard allowedRoles={allowedRoles}>

@@ -15,7 +15,9 @@
     "lint": "turbo lint",
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
     "verify:video-library": "node scripts/verify-video-library.cjs",
-    "verify:atlas-activation": "node scripts/verify-atlas-activation.cjs"
+    "verify:atlas-activation": "node scripts/verify-atlas-activation.cjs",
+    "verify:atlas-course-choices": "node scripts/verify-atlas-course-choices.cjs",
+    "brand:icons": "node scripts/generate-brand-icons.cjs"
   },
   "devDependencies": {
     "@types/node": "latest",
@@ -29,6 +31,7 @@
   },
   "pnpm": {
     "overrides": {
+      "mongodb@>=7.0.0 <7.9.0": "7.9.0",
       "lodash@>=4.0.0 <4.18.1": "4.18.1",
       "qs@>=6.0.0 <6.16.1": "6.16.1",
       "nanoid@>=3.0.0 <3.3.18": "3.3.18",

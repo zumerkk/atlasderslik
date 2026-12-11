@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { ATLAS_BRAND_VERSION } from "@/lib/atlas-brand";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -21,11 +22,11 @@ export const metadata: Metadata = {
   applicationName: "Atlas Derslik",
   icons: {
     icon: [
-      { url: "/atlas-icon.svg?v=atlas-book-20261120", type: "image/svg+xml" },
-      { url: "/favicon.ico?v=atlas-book-20261120", sizes: "16x16 32x32 48x48 64x64", type: "image/x-icon" },
+      { url: `/atlas-icon.svg?v=${ATLAS_BRAND_VERSION}`, type: "image/svg+xml" },
+      { url: `/favicon.ico?v=${ATLAS_BRAND_VERSION}`, sizes: "16x16 32x32 48x48 64x64", type: "image/x-icon" },
     ],
-    apple: [{ url: "/apple-touch-icon.png?v=atlas-book-20261120", sizes: "180x180", type: "image/png" }],
-    shortcut: "/favicon.ico?v=atlas-book-20261120",
+    apple: [{ url: `/apple-touch-icon.png?v=${ATLAS_BRAND_VERSION}`, sizes: "180x180", type: "image/png" }],
+    shortcut: `/favicon.ico?v=${ATLAS_BRAND_VERSION}`,
   },
   title: {
     default: "Atlas Derslik | Eğitimin Dijital Atlası",

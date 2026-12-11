@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document, SchemaTypes, Types } from 'mongoose';
+import { ATLAS_OUTCOME_TEXT_MAX, ATLAS_SOURCE_CONTEXT_MAX } from './atlas-ai.curriculum-limits';
 
 export type AtlasCurriculumEntryDocument = AtlasCurriculumEntry & Document;
 
@@ -15,7 +16,8 @@ export class AtlasCurriculumEntry {
   @Prop({ required: true }) sourceUrl: string;
   @Prop({ required: true }) sourceTitle: string;
   @Prop({ required: true }) sourceLocator: string;
-  @Prop({ type: [{ code: String, text: String }], default: [] }) outcomes: { code: string; text: string }[];
+  @Prop({ default: '', maxlength: ATLAS_SOURCE_CONTEXT_MAX }) sourceContext?: string;
+  @Prop({ type: [{ code: String, text: { type: String, maxlength: ATLAS_OUTCOME_TEXT_MAX } }], default: [] }) outcomes: { code: string; text: string }[];
   @Prop({ required: true }) topicName: string;
   @Prop({ required: true }) unitName: string;
   @Prop({ required: true }) subjectName: string;

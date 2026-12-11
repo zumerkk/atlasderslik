@@ -274,16 +274,24 @@ export function AtlasAIProvider({ children, role }: { children: ReactNode; role:
     const refreshChatTopics = useCallback(async () => {
         const actorId = userRef.current?.id;
         const studentId = chatScopeRef.current.studentId;
+        const gradeId = chatScopeRef.current.gradeId;
+        const subjectId = chatScopeRef.current.subjectId;
         topicListAbortRef.current?.abort();
         const revision = ++topicListRequestRef.current;
         if (!actorId || (role === "PARENT" && !studentId)) { setChatTopics([]); setChatTopicsLoading(false); setChatTopicsError(null); setChatScope(null); return; }
         const controller = new AbortController(); topicListAbortRef.current = controller;
-        setChatTopicsLoading(true); setChatTopicsError(null); setChatTopics([]); setChatScope(null);
+        const current = () => mountedRef.current && !controller.signal.aborted && revision === topicListRequestRef.current
+            && readUser()?.id === actorId && chatScopeRef.current.studentId === studentId
+            && chatScopeRef.current.gradeId === gradeId && chatScopeRef.current.subjectId === subjectId;
+        setChatTopicsLoading(true); setChatTopicsError(null); setChatTopics([]);
         try {
-            const response = await apiGet(`/atlas-ai/curriculum/scope${studentId ? `?studentId=${encodeURIComponent(studentId)}` : ""}`, { retries: 0, signal: controller.signal });
+            const params = new URLSearchParams();
+            if (studentId) params.set("studentId", studentId);
+            if (gradeId && subjectId) { params.set("gradeId", gradeId); params.set("subjectId", subjectId); }
+            const response = await apiGet(`/atlas-ai/curriculum/scope${params.size ? `?${params.toString()}` : ""}`, { retries: 0, signal: controller.signal, cache: "no-store" });
             const data = await response.json();
             if (!response.ok) throw new Error(typeof data.message === "string" ? data.message : "Onaylı konular alınamadı.");
-            if (!mountedRef.current || controller.signal.aborted || revision !== topicListRequestRef.current || readUser()?.id !== actorId || chatScopeRef.current.studentId !== studentId) return;
+            if (!current()) return;
             const topics: AtlasChatTopic[] = Array.isArray(data.topics) ? data.topics.filter((item: AtlasChatTopic) => typeof item?.id === "string" && typeof item?.name === "string" && typeof item?.subject === "string") : [];
             setChatTopics(topics);
             const scope = readAtlasChatScope(data);
@@ -293,10 +301,10 @@ export function AtlasAIProvider({ children, role }: { children: ReactNode; role:
             else if (selected.topicId && !topics.some(topic => topic.id === selected.topicId && (!selected.subjectId || topic.subjectId === selected.subjectId && topic.gradeId === selected.gradeId)))
                 changeConversationScope(studentId, "", selected.gradeId, selected.subjectId);
         } catch (cause) {
-            if (!mountedRef.current || controller.signal.aborted || revision !== topicListRequestRef.current || readUser()?.id !== actorId || chatScopeRef.current.studentId !== studentId) return;
+            if (!current()) return;
             setChatTopicsError(cause instanceof Error ? cause.message : "Onaylı konular alınamadı.");
         } finally {
-            if (revision === topicListRequestRef.current && !controller.signal.aborted) setChatTopicsLoading(false);
+            if (current()) setChatTopicsLoading(false);
         }
     }, [role, changeConversationScope]);
 
@@ -411,7 +419,11 @@ export function AtlasAIProvider({ children, role }: { children: ReactNode; role:
         } catch { /* Keep the conversation in memory if storage is full. */ }
     }, [messages, user, selectedStudentId, selectedTopicId, selectedGradeId, selectedSubjectId]);
 
-    useEffect(() => { void refreshChatTopics(); }, [user?.id, selectedStudentId, refreshChatTopics]);
+    useEffect(() => {
+        let current = true;
+        queueMicrotask(() => { if (current) void refreshChatTopics(); });
+        return () => { current = false; };
+    }, [user?.id, selectedStudentId, selectedGradeId, selectedSubjectId, refreshChatTopics]);
 
     useEffect(() => () => {
         stopSpeaking();

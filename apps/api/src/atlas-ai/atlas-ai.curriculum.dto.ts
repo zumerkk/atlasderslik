@@ -1,5 +1,6 @@
 import { Type, Transform } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsMongoId, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, ValidateNested } from 'class-validator';
+import { ATLAS_OUTCOME_TEXT_MAX, ATLAS_SOURCE_CONTEXT_MAX } from './atlas-ai.curriculum-limits';
 
 export class AtlasCurriculumQueryDto {
   @IsOptional() @IsMongoId() studentId?: string;
@@ -12,7 +13,7 @@ export class AtlasCurriculumOutcomeDto {
   @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
   @IsString() @IsNotEmpty() @MaxLength(80) code: string;
   @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
-  @IsString() @IsNotEmpty() @MaxLength(1500) text: string;
+  @IsString() @IsNotEmpty() @MaxLength(ATLAS_OUTCOME_TEXT_MAX) text: string;
 }
 
 export class AtlasCurriculumDraftDto {
@@ -24,6 +25,8 @@ export class AtlasCurriculumDraftDto {
   @IsString() @MaxLength(2000) sourceUrl: string;
   @IsString() @IsNotEmpty() @MaxLength(200) sourceTitle: string;
   @IsString() @IsNotEmpty() @MaxLength(200) sourceLocator: string;
+  @IsOptional() @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString() @MaxLength(ATLAS_SOURCE_CONTEXT_MAX) sourceContext?: string;
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(40)
   @ValidateNested({ each: true }) @Type(() => AtlasCurriculumOutcomeDto)
   outcomes: AtlasCurriculumOutcomeDto[];

@@ -39,7 +39,7 @@
     "fontkit": "2.0.4",
     "helmet": "^8.1.0",
     "iyzipay": "^2.0.65",
-    "mongoose": "9.11.4",
+    "mongoose": "9.12.2",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
     "pdfkit": "0.17.2",

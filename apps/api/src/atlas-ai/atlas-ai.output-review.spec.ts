@@ -37,6 +37,16 @@ describe('Independent educational answer review', () => {
     ai = { chatStructured: review, reviewModel: 'gpt-6-sol' } as unknown as AiService;
   });
 
+  it('keeps reviewed unit context beside selected outcomes for generation and independent factual review', async () => {
+    const sourceContext = 'Yalnız nitel basınç kıyasları; matematiksel bağıntılara girilmez.';
+    const mapped = atlasReviewedTopics([{ ...topics[0], id: 'topic', subjectId: 'subject', unit: 'unit', gradeId: 'grade',
+      version: '2025', program: 'TYMM', sourceUrl: 'https://tymm.meb.gov.tr/', sourceTitle: 'Official source',
+      sourceLocator: 'Theme 1', sourceContext, outcomes: topics[0].outcomes.map(outcome => ({ ...outcome, topicId: 'topic' })) }]);
+    expect(mapped[0].sourceContext).toBe(sourceContext);
+    await assertAtlasOutputReview(ai, { ...input(), approvedTopics: mapped });
+    expect(JSON.parse(review.mock.calls[0][0].user).approvedTopics[0].sourceContext).toBe(sourceContext);
+  });
+
   it('compares the exact original request to the candidate and binds references to the selected outcomes', async () => {
     await expect(assertAtlasOutputReview(ai, input())).resolves.toBeUndefined();
     const [options, schema, name] = review.mock.calls[0];

@@ -384,10 +384,19 @@ export class GamificationService {
         return createHash('sha256').update(JSON.stringify([question.curriculumHash, question.subject, question.questionText, question.options.map((o: any) => [o.letter, o.text]), question.correctLetter, question.explanation, question.outcomeIds])).digest('hex');
     }
 
+    private async dailyChallengeScope(studentId: string): Promise<AtlasCurriculumScope> {
+        const planning = await this.curriculum.requirePlanningScope(studentId, studentId);
+        const dayIndex = Math.floor(new Date(this.dateKey() + 'T00:00:00Z').getTime() / 86400000);
+        const topic = planning.topics[dayIndex % planning.topics.length];
+        // Rotate over verified metadata, then load the complete selected source.
+        // Large catalogs never need truncation or an unbounded model prompt.
+        return this.curriculum.requireScope(studentId, studentId, topic.id);
+    }
+
     /** Today's question for the student's grade, generating it once per day. */
     async getDailyChallenge(studentId: string) {
         let scope: AtlasCurriculumScope;
-        try { scope = await this.curriculum.requireScope(studentId, studentId); }
+        try { scope = await this.dailyChallengeScope(studentId); }
         catch (error) {
             if (!(error instanceof BadRequestException)) throw error;
             return { available: false, message: 'Günün sorusu için sınıfına ait resmî müfredat onayı gerekiyor.', questionText: '', subject: '', options: [], alreadyAnswered: false };
@@ -481,7 +490,7 @@ export class GamificationService {
     /** Grades the answer server-side and records it once per day. */
     async answerDailyChallenge(studentId: string, letter: string) {
         if (!['A', 'B', 'C', 'D'].includes(String(letter).toUpperCase())) throw new BadRequestException('Geçerli bir seçenek gerekir.');
-        const scope = await this.curriculum.requireScope(studentId, studentId);
+        const scope = await this.dailyChallengeScope(studentId);
         const gradeLevel = scope.grades[0]?.level;
         const dateKey = this.dateKey();
         const curriculumHash = this.challengeHash(scope);
@@ -562,66 +571,42 @@ export class GamificationService {
 
     // ─── AI coach ───────────────────────────────────────
 
-    /** Coaching tip grounded in the student's real numbers. */
-    async getCoachTip(studentId: string) {
-        const scope = await this.curriculum.requireScope(studentId, studentId);
-        const [summary, weak] = await Promise.all([
-            this.getXpSummary(studentId),
-            this.getWeakSpots(studentId),
-        ]);
-
-        weak.subjects = weak.subjects.filter(s => scope.topics.some(t => t.subject === s.subject));
-        const weakest = weak.subjects[0];
-        const context = weak.hasData
-            ? `Çözdüğü optik test: ${summary.stats.opticCount}. Toplam doğru: ${summary.stats.totalCorrect}. ` +
-            `Çalışma serisi: ${summary.streak.current} gün. ` +
-            `Ders bazlı başarı: ${weak.subjects.map((s) => `${s.subject} %${s.accuracy}`).join(', ')}. ` +
-            `En zayıf ders: ${weakest?.subject} (%${weakest?.accuracy}).`
-            : 'Öğrenci henüz hiç optik test çözmemiş.';
-
-        const result = await this.ai.chatStructured<{ tip: string }>({
-            system:
-                `Sen Atlas Derslik öğrenci koçusun. Yalnızca ONAYLI_MÜFREDAT=${JSON.stringify(scope.topics)} içindeki konuları öner. ` +
-                'Öğrencinin GERÇEK verilerine dayanarak kısa, somut ve motive edici TEK bir tavsiye cümlesi yaz ' +
-                '(en fazla 30 kelime, Türkçe). Hangi derse neden odaklanması gerektiğini net söyle. Uydurma veri kullanma.',
-            user: context,
-            temperature: 0.7,
-            maxTokens: 120,
-        }, { type: 'object', additionalProperties: false, properties: { tip: { type: 'string' } }, required: ['tip'] }, 'atlas_approved_coach_tip');
-        if (!result?.tip || result.tip.length > 1000 || !await this.curriculum.verifyContent(scope, result.tip) || !await this.curriculum.isCurrent(studentId, scope)) throw new ServiceUnavailableException('Koç önerisinin müfredat uygunluğu doğrulanamadı.');
-
-        return {
-            tip: result.tip,
-            aiGenerated: true,
-            context: { weakest: weakest?.subject || null, streak: summary.streak.current },
-        };
+    private async coachingSelection(studentId: string) {
+        const scope = await this.curriculum.requirePlanningScope(studentId, studentId);
+        const weak = await this.getWeakSpots(studentId);
+        const normalized = (name: string) => name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('tr-TR');
+        const measured = weak.subjects.filter(row => Number.isFinite(row.accuracy) && row.accuracy >= 0 && row.accuracy <= 100
+            && scope.topics.some(topic => normalized(topic.subject) === normalized(row.subject)))
+            .sort((a, b) => a.accuracy - b.accuracy);
+        const ranked = measured.flatMap(row => scope.topics.filter(topic => normalized(topic.subject) === normalized(row.subject)));
+        const candidates = ranked.length ? ranked : scope.topics;
+        const selected = candidates.filter((topic, index) => candidates.findIndex(other => other.id === topic.id && other.gradeId === topic.gradeId) === index).slice(0, 2);
+        return { scope, measured, selected };
     }
 
-    /** Study plan built from the student's actual weak subjects. */
+    /** Suggestions reference measured performance and approved titles, without inventing lesson content. */
+    async getCoachTip(studentId: string) {
+        const [{ scope, measured, selected }, summary] = await Promise.all([
+            this.coachingSelection(studentId), this.getXpSummary(studentId),
+        ]);
+        const topic = selected[0];
+        const weakest = measured[0];
+        const tip = weakest
+            ? `${topic.subject} için ölçülen başarı %${weakest.accuracy}. “${topic.name}” ders notlarını tekrar et ve anlamadığın noktaları öğretmenine sor.`
+            : `Henüz onaylı derslerin için yeterli başarı ölçümü yok. ${topic.subject}: “${topic.name}” ders notlarını tekrar ederek başlayabilirsin.`;
+        if (!await this.curriculum.isPlanningCurrent(studentId, scope)) throw new ServiceUnavailableException('Koç önerisinin müfredat onayı değişti. Yeniden deneyin.');
+        return { tip, aiGenerated: false, context: { weakest: weakest ? topic.subject : null, streak: summary.streak.current } };
+    }
+
+    /** A deterministic 45-minute routine uses approved names and real weaknesses only. */
     async getStudyPlan(studentId: string) {
-        const scope = await this.curriculum.requireScope(studentId, studentId);
-        const weak = await this.getWeakSpots(studentId);
-        weak.subjects = weak.subjects.filter(s => scope.topics.some(t => t.subject === s.subject));
-        const focus = weak.hasData
-            ? weak.subjects.slice(0, 2).map((s) => `${s.subject} (%${s.accuracy})`).join(' ve ')
-            : 'genel tekrar';
-
-        const result = await this.ai.chatStructured<{ plan: string }>({
-            system:
-                `Sen Atlas Derslik rehberlik servisisin. Yalnızca ONAYLI_MÜFREDAT=${JSON.stringify(scope.topics)} içindeki konulardan öğrenci için bugüne özel, 3 adımlı, ` +
-                'toplam 45 dakikalık somut bir çalışma planı üret. Türkçe, kısa ve madde madde yaz. ' +
-                'Format: "1) ... (süre) → 2) ... (süre) → 3) ... (süre)". Sadece planı yaz, giriş cümlesi ekleme.',
-            user: `Öğrencinin en zayıf dersleri: ${focus}. Bu derslere ağırlık veren bir plan üret.`,
-            temperature: 0.6,
-            maxTokens: 220,
-        }, { type: 'object', additionalProperties: false, properties: { plan: { type: 'string' } }, required: ['plan'] }, 'atlas_approved_coach_plan');
-        if (!result?.plan || result.plan.length > 4000 || !await this.curriculum.verifyContent(scope, result.plan) || !await this.curriculum.isCurrent(studentId, scope)) throw new ServiceUnavailableException('Çalışma önerisinin müfredat uygunluğu doğrulanamadı.');
-
-        return {
-            plan: result.plan,
-            aiGenerated: true,
-            focusSubjects: weak.subjects.slice(0, 2).map((s) => s.subject),
-        };
+        const { scope, selected } = await this.coachingSelection(studentId);
+        const first = selected[0], second = selected[1] || first;
+        const plan = `1) ${first.subject}: “${first.name}” ders notlarını tekrar et (15 dk) → `
+            + `2) ${second.subject}: “${second.name}” için öğretmeninin verdiği örnekleri çalış (15 dk) → `
+            + `3) “${first.name}” tekrarında anlamadığın noktaları not et ve öğretmenine sorularını hazırla (15 dk)`;
+        if (!await this.curriculum.isPlanningCurrent(studentId, scope)) throw new ServiceUnavailableException('Çalışma önerisinin müfredat onayı değişti. Yeniden deneyin.');
+        return { plan, aiGenerated: false, focusSubjects: [...new Set(selected.map(topic => topic.subject))] };
     }
 
     /** Everything the student dashboard widgets need, in one round trip. */

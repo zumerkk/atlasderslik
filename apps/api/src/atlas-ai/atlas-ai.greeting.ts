@@ -1,6 +1,6 @@
 import type { AtlasCurriculumInput } from './atlas-ai.curriculum.service';
 
-const opening = '(?:merhaba|selam|selamlar|günaydın|iyi günler|iyi akşamlar|iyi geceler)';
+const opening = '(?:merhaba|selam|selamlar|günaydın|iyi günler|iyi akşamlar|iyi geceler)(?: atlas(?: ?a[iı])?)?';
 const invitation = '(?:sana|size) (?:bir şey|birşey|bir sey) (?:anlatacağım|anlatıcam|anlatmak istiyorum|söyleyeceğim|söylemek istiyorum|anlatabilir miyim)';
 const greeting = new RegExp(`^(?:${opening}(?: nasılsın(?:ız)?)?(?: ${invitation})?|nasılsın(?:ız)?(?: ${invitation})?|${invitation})$`, 'u');
 

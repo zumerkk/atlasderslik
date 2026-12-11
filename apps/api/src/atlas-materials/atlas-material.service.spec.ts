@@ -19,6 +19,13 @@ function fixture() {
   return { service, ai, curriculum, materials, scope };
 }
 describe('Atlas branded material boundary', () => {
+  it('includes reviewed unit context in both material generation and its independent review', async () => {
+    const f = fixture();
+    f.scope.topics = [{ ...topic, sourceContext: 'Only common fractions; decimal expansions are outside this reviewed theme.' } as typeof topic];
+    await f.service.create(uid, { topicId: tid, kind: 'lesson' });
+    expect(JSON.parse(f.ai.chatStructured.mock.calls[0][0].user).sourceContext).toContain('decimal expansions');
+    expect(JSON.parse(f.ai.chatStructured.mock.calls[1][0].user).approvedTopic.sourceContext).toContain('decimal expansions');
+  });
   it('rejects invented outcome IDs even when JSON is valid', () => {
     expect(validateAtlasMaterialContent(content, ['outcome-1'])).toBe(true);
     expect(validateAtlasMaterialContent({ ...content, sections: [{ ...content.sections[0], outcomeIds: ['alien'] }] }, ['outcome-1'])).toBe(false);

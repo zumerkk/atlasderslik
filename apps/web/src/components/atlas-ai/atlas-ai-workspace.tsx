@@ -11,6 +11,8 @@ import { AtlasLearningPanel } from "./atlas-learning-panel";
 import { AtlasMaterialsPanel } from "./atlas-materials-panel";
 import { AtlasReply } from "./atlas-reply";
 import { atlasSubjectKey } from "./atlas-chat-scope";
+import { atlasSubjectClassLabel } from "./atlas-subject-choices";
+import { ATLAS_MASCOT_ICON, ATLAS_MASCOT_IMAGE } from "@/lib/atlas-brand";
 import styles from "./atlas-ai.module.css";
 
 const STARTERS: Record<string, { title: string; description: string; prompt: string; icon: typeof BookOpen; target?: "insights" | "plan"; education?: boolean }[]> = {
@@ -43,7 +45,7 @@ const STARTERS: Record<string, { title: string; description: string; prompt: str
 function AtlasMascot({ size = "normal", state = "idle" }: { size?: "small" | "normal" | "large"; state?: "idle" | "thinking" | "talking" | "listening" }) {
     return <div className={`${styles.mascot} ${styles[`mascot_${size}`]} ${styles[`mascot_${state}`]}`} aria-hidden="true">
         <div className={styles.mascotHalo} />
-        <Image src="/assets/images/deer-logo.png" alt="" width={500} height={500} className={styles.mascotImage} preload={size === "large"} unoptimized />
+        <Image src={size === "small" ? ATLAS_MASCOT_ICON : ATLAS_MASCOT_IMAGE} alt="" width={size === "small" ? 192 : 1024} height={size === "small" ? 192 : 1024} className={styles.mascotImage} preload={size === "large"} unoptimized />
         {(state === "talking" || state === "listening") && <div className={styles.voiceBars}><i /><i /><i /><i /><i /></div>}
     </div>;
 }
@@ -68,7 +70,7 @@ function Message({ message }: { message: AtlasMessage }) {
         ? atlas.messages.slice(Math.max(0, atlas.messages.length - 12), messageIndex).findLast(item => item.role === "user" && item.image)
         : null;
     return <article className={`${styles.message} ${message.role === "user" ? styles.userMessage : styles.assistantMessage}`}>
-        {message.role === "assistant" && <div className={styles.messageAvatar}><Sparkles size={15} /></div>}
+        {message.role === "assistant" && <div className={styles.messageAvatar} aria-hidden="true"><Image src={ATLAS_MASCOT_ICON} alt="" width={29} height={29} unoptimized /></div>}
         <div className={styles.messageBody}>
             <div className={styles.messageLabel}>{message.role === "user" ? "Sen" : <>Atlas<span>AI</span></>}</div>
             {message.image && <Image src={message.image} width={260} height={180} className={styles.messageImage} alt="Gönderdiğin soru görseli" unoptimized />}
@@ -221,11 +223,13 @@ function ChatScopeControls() {
     const pendingApproval = scope?.availability === "approval-required" && !error;
     const noClass = scope?.availability === "no-active-class" && !error;
     const noSubject = scope?.availability === "no-subject-assignment" && !error;
+    const selectionRequired = scope?.availability === "selection-required" && !error;
     const notice = atlas.studentSelectionRequired
         ? atlas.chatStudentsLoading ? "Öğrencilerin hazırlanıyor." : !atlas.chatStudents.length ? "Hesabına bağlı öğrenci bulunmuyor. Öğrenci bağlantısı için kurum yöneticinle görüşebilirsin." : "Eğitim sohbetine başlamak için öğrencini seç."
         : atlas.chatTopicsLoading ? "Sınıfların, derslerin ve onaylı konuların kontrol ediliyor."
         : noClass ? atlas.role === "TEACHER" ? "Henüz aktif bir sınıf ataman bulunmuyor. Kurum yöneticin öğretmen atamalarını kontrol edebilir." : "Aktif sınıf kapsamı bulunmuyor. Sınıf kaydı için kurum yöneticinle görüşebilirsin."
         : noSubject ? "Sınıf kaydın görünüyor; bu sınıf için aktif ders ataması bulunmuyor. Kurum yöneticin ders atamalarını kontrol edebilir."
+        : selectionRequired ? "Sınıfını ve dersini aşağıdan seç; o dersin onaylı konularını birlikte açalım."
         : pendingApproval ? "Sınıfın ve derslerin aşağıda görünüyor. Ders soruları, görseller ve PDF için güncel müfredat onayı bekleniyor. Bu sırada Atlas ile selamlaşabilir, platform kullanımı için yardım alabilirsin."
         : selectedSubject && !selectedSubject.approvedTopicCount ? "Seçtiğin ders için müfredat onayı bekleniyor. Ders soruları, görseller ve PDF henüz hazır değil; selamlaşma ve platform yardımı kullanılabilir."
         : atlas.chatTopics.length ? "Ders seçtiğinde o dersin tüm onaylı konularını sorabilirsin. İstersen bir konu seçerek kapsamı daralt; her sınıf, ders ve konu sohbeti ayrı tutulur."
@@ -239,7 +243,7 @@ function ChatScopeControls() {
             const subject = subjects.find(item => atlasSubjectKey(item) === event.target.value);
             atlas.selectChatCourse(subject?.gradeId || "", subject?.id || "");
         }}>
-            <option value="">{atlas.chatTopicsLoading ? "Dersler yükleniyor…" : atlas.studentSelectionRequired ? "Önce öğrencini seç" : pendingApproval ? "Dersler müfredat onayı bekliyor" : subjects.length ? "Tüm onaylı dersler" : "Ders bulunmuyor"}</option>
+            <option value="">{atlas.chatTopicsLoading ? "Dersler yükleniyor…" : atlas.studentSelectionRequired ? "Önce öğrencini seç" : selectionRequired ? "Sınıfını ve dersini seç" : pendingApproval ? "Dersler müfredat onayı bekliyor" : subjects.length ? "Tüm onaylı dersler" : "Ders bulunmuyor"}</option>
             {subjects.map(subject => <option key={atlasSubjectKey(subject)} value={atlasSubjectKey(subject)}>{subject.gradeLevel}. sınıf · {subject.name}{scope?.grades.length && scope.grades.length > 1 ? ` · ${scope.grades.find(grade => grade.id === subject.gradeId)?.label || ""}` : ""}{!subject.approvedTopicCount ? " · Onay bekliyor" : ""}</option>)}
         </select></label>
         <label htmlFor={`${scopeId}-topic`}><span>Konu <small>isteğe bağlı</small></span><select id={`${scopeId}-topic`} value={atlas.selectedTopicId} disabled={atlas.studentSelectionRequired || atlas.chatTopicsLoading || !!error || !selectedSubject || !topics.length} onChange={event => atlas.selectChatTopic(event.target.value)}>
@@ -247,7 +251,7 @@ function ChatScopeControls() {
             {topics.map(topic => <option key={`${topic.gradeId}:${topic.id}`} value={topic.id}>{topic.gradeLevel}. sınıf · {topic.subject} · {topic.name}</option>)}
         </select></label>
         {scope?.grades.length ? <div className={styles.scopeClasses} aria-label="Aktif sınıfların"><span>Aktif sınıf</span>{scope.grades.map(grade => <strong key={grade.id}>{grade.label || `${grade.level}. sınıf`}</strong>)}</div> : null}
-        {subjects.length > 0 && <div className={styles.scopeSubjects} aria-label="Derslerin ve müfredat onayları">{subjects.map(subject => <span key={atlasSubjectKey(subject)} className={subject.approvedTopicCount ? styles.scopeSubjectReady : styles.scopeSubjectPending}>{subject.approvedTopicCount ? <Check size={11} /> : <BookOpen size={11} />}<span>{subject.name}<small>{subject.approvedTopicCount ? `${subject.approvedTopicCount} onaylı konu` : "Müfredat onayı bekliyor"}</small></span></span>)}</div>}
+        {subjects.length > 0 && <div className={styles.scopeSubjects} aria-label="Derslerin ve müfredat onayları">{subjects.map(subject => <span key={atlasSubjectKey(subject)} className={subject.approvedTopicCount ? styles.scopeSubjectReady : styles.scopeSubjectPending}>{subject.approvedTopicCount ? <Check size={11} /> : <BookOpen size={11} />}<span>{subject.name}<small>{scope && scope.grades.length > 1 ? `${atlasSubjectClassLabel(subject, scope.grades)} · ` : ""}{selectionRequired ? "Dersini seçerek konuları aç" : subject.approvedTopicCount ? `${subject.approvedTopicCount} onaylı konu` : "Müfredat onayı bekliyor"}</small></span></span>)}</div>}
         <p className={styles.chatScopeNotice} role={error ? "alert" : "status"}><span>{error || notice}</span>
             {!atlas.studentSelectionRequired && !atlas.chatTopicsLoading && <button type="button" onClick={() => void (atlas.chatStudentsError ? atlas.refreshChatStudents() : atlas.refreshChatTopics())}>{error ? "Yeniden dene" : "Kapsamı yenile"}</button>}
             {pendingApproval && administrator && <Link href="/admin/topics">Müfredatı tamamla<ArrowUpRight size={12} /></Link>}
@@ -260,7 +264,7 @@ function ChatPanel({ compact = false, onNavigate }: { compact?: boolean; onNavig
     const scrollRef = useRef<HTMLDivElement>(null);
     const [awayFromBottom, setAwayFromBottom] = useState(false);
     const starters: (typeof STARTERS)[string] = atlas.educationReady ? STARTERS[atlas.role] || STARTERS.STUDENT : [
-        { title: "Merhaba Atlas", description: "Birlikte başlayalım", prompt: "Merhaba AtlasAI, nasılsın?", icon: MessageCircle },
+        { title: "Merhaba Atlas", description: "Birlikte başlayalım", prompt: "Merhaba, nasılsın?", icon: MessageCircle },
         { title: "Atlas'ta yolumu bulayım", description: "Platformu birlikte keşfet", prompt: "AtlasAI neler yapabilir?", icon: BookOpen },
     ];
     const administrator = ["ADMIN", "SUPERADMIN"].includes(atlas.role);

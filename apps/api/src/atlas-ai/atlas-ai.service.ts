@@ -54,7 +54,7 @@ import { buildAtlasStudyPlan } from './atlas-ai.planner';
 import type { AtlasInsights } from '@repo/shared';
 import { atlasProductGuide } from './atlas-ai.knowledge';
 import { AtlasSavedPlanService } from './atlas-ai.saved-plan.service';
-import { AtlasCurriculumService, AtlasCurriculumScope, atlasRequestData } from './atlas-ai.curriculum.service';
+import { AtlasCurriculumService, AtlasCurriculumScope, AtlasPlanningScope, atlasRequestData } from './atlas-ai.curriculum.service';
 import { ATLAS_DIAGRAM_FACTORY, assertAtlasOutputReview, atlasReviewedTopics } from './atlas-ai.output-review';
 import type { AtlasDiagramFactory } from './atlas-ai.output-review';
 import { atlasFixedGreeting } from './atlas-ai.greeting';
@@ -379,7 +379,7 @@ export class AtlasAiService {
       throw new BadRequestException(
         'Plan hazırlamak için erişebildiğiniz aktif bir öğrenci seçilmeli.',
       );
-    const curriculum = await this.curriculum.requireScope(userId, student.id);
+    const curriculum = await this.curriculum.requirePlanningScope(userId, student.id);
     const approvedTopics = student.topics.filter(topic => curriculum.topics.some(approved => approved.name === topic.topic && approved.subject === topic.subject));
     const scopedStudent = { ...student, topics: approvedTopics, upcomingAssignments: [] };
     const plan = buildAtlasStudyPlan(
@@ -401,11 +401,12 @@ export class AtlasAiService {
       }
     }
     plan.notes.push('Plan yalnızca sınıfına ait güncel, resmî kaynaklı ve yönetici tarafından onaylanmış müfredat konularını içerir.');
-    if (!await this.curriculum.isCurrent(userId, curriculum)) throw new ServiceUnavailableException('Müfredat onayı plan hazırlanırken değişti. Planı yeniden oluşturun.');
+    const accessScope = await this.planAccessScope(user, student.id, curriculum);
+    if (!await this.curriculum.isPlanningCurrent(userId, curriculum)) throw new ServiceUnavailableException('Müfredat onayı plan hazırlanırken değişti. Planı yeniden oluşturun.');
     const saved = await this.savedPlans.save(
       userId,
       plan,
-      await this.planAccessScope(user, student.id),
+      accessScope,
     );
     return {
       reply: `${student.name} için ${plan.days.length} günlük çalışma önerisi hazır ve hesabına kaydedildi. Ders programı ve ölçülen konu sonuçları dikkate alındı. Tamamladığın adımları işaretleyerek kaldığın yerden devam edebilirsin.`,
@@ -443,8 +444,8 @@ export class AtlasAiService {
     );
   }
 
-  private async planAccessScope(user: { _id: unknown; role: string }, studentId: string) {
-    const curriculum = await this.curriculum.requireScope(String(user._id), studentId);
+  private async planAccessScope(user: { _id: unknown; role: string }, studentId: string, verified?: AtlasPlanningScope) {
+    const curriculum = verified ?? await this.curriculum.requirePlanningScope(String(user._id), studentId);
     const curriculumHash = createHash('sha256').update(JSON.stringify(curriculum.topics)).digest('hex');
     if (user.role !== UserRole.TEACHER) return `${user.role}:${curriculumHash}`;
     const identity = (field: string, value: string) => ({

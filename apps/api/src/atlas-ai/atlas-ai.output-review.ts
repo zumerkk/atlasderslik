@@ -3,7 +3,7 @@ import type { AiService } from '../gamification/ai.service';
 import type { AtlasCurriculumTopic, atlasRequestData } from './atlas-ai.curriculum.service';
 
 export type AtlasQuestionData = ReturnType<typeof atlasRequestData>;
-export type AtlasReviewedTopic = Pick<AtlasCurriculumTopic, 'name' | 'subject' | 'gradeLevel'> & {
+export type AtlasReviewedTopic = Pick<AtlasCurriculumTopic, 'name' | 'subject' | 'gradeLevel' | 'sourceContext'> & {
   outcomes: Pick<AtlasCurriculumTopic['outcomes'][number], 'id' | 'code' | 'text'>[];
 };
 export type AtlasDiagramResult = {
@@ -20,6 +20,7 @@ export const ATLAS_DIAGRAM_FACTORY = Symbol('ATLAS_DIAGRAM_FACTORY');
 export function atlasReviewedTopics(topics: AtlasCurriculumTopic[]): AtlasReviewedTopic[] {
   return topics.map(topic => ({
     name: topic.name, subject: topic.subject, gradeLevel: topic.gradeLevel,
+    ...(topic.sourceContext ? { sourceContext: topic.sourceContext } : {}),
     outcomes: topic.outcomes.map(outcome => ({ id: outcome.id, code: outcome.code, text: outcome.text })),
   }));
 }

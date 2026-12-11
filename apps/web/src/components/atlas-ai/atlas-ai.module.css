@@ -98,6 +98,7 @@
 .messages { padding: 24px; display: flex; flex-direction: column; gap: 26px; }
 .message { display: flex; gap: 10px; animation: messageIn .3s ease both; }
 .messageAvatar { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 29px; height: 29px; color: #547ace; background: #edf3fd; border-radius: 10px; }
+.messageAvatar img { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: inherit; }
 .messageBody { min-width: 0; max-width: 100%; }
 .messageLabel { font-size: 10px; font-weight: 750; color: #637389; margin: 1px 0 8px; }
 .userMessage { align-self: flex-end; max-width: 88%; }
@@ -171,8 +172,8 @@
 .mascot_normal { width: 140px; height: 124px; }
 .mascot_large { width: 183px; height: 157px; }
 .mascotHalo { position: absolute; border-radius: 50%; background: radial-gradient(circle, #e4edfb, #f7faff 67%, transparent 68%); width: 90%; height: 90%; left: 5%; bottom: -1%; z-index: -1; }
-.mascotImage { display: block; position: relative; width: 84%; height: 88%; margin: 4% auto 0; object-fit: contain; padding: 12%; border: 1px solid #e4e9e4; border-radius: 32%; background: linear-gradient(145deg, #fffdf7, #f4f0df); transform-origin: center 80%; filter: drop-shadow(0 6px 10px #123c4514); animation: atlasFloat 6s ease-in-out infinite; }
-.mascot_small .mascotImage { padding: 10%; border-radius: 28%; }
+.mascotImage { display: block; position: relative; width: 100%; height: 100%; margin: 0 auto; object-fit: contain; transform-origin: center 80%; filter: drop-shadow(0 6px 10px #123c4514); animation: atlasFloat 6s ease-in-out infinite; }
+.mascot_small .mascotImage { width: 84%; height: 84%; margin: 8% auto 0; border-radius: 28%; }
 .mascot_thinking .mascotImage { animation: atlasThink 2.2s ease-in-out infinite; }
 .mascot_talking .mascotImage { animation: atlasTalk .7s ease-in-out infinite; }
 .mascot_listening .mascotImage { animation: atlasListen 2s ease-in-out infinite; }
@@ -472,7 +473,8 @@
     .workspaceTabs { width: 100%; margin-bottom: 17px; padding: 4px; gap: 2px; }
     .workspaceTabs button { flex: 1; gap: 5px; font-size: 10px; padding: 10px 6px; white-space: normal; }
     .workspaceTabs svg { width: 14px; height: 14px; flex-shrink: 0; }
-    .workspaceMain .chatPanel { min-height: 630px; height: calc(100dvh - 266px); }
+    .workspaceMain .chatPanel { min-height: 630px; height: auto; }
+    .workspaceMain .chatScroll { min-height: 300px; max-height: 65dvh; }
     .learningPanel { padding: 18px 14px; border-radius: 16px; min-height: 550px; }
     .learningHeader { gap: 10px; margin-bottom: 20px; }
     .learningHeader .eyebrow { font-size: 6px; letter-spacing: 1px; }

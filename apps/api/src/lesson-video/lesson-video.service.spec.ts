@@ -299,6 +299,33 @@ describe('LessonVideoService private access and durable summaries', () => {
     expect(extract).not.toHaveBeenCalled(); expect(ai.chatStructured).not.toHaveBeenCalled();
     expect(jobs.updateOne.mock.calls.some(call => (call[1] as any)?.$set?.summary)).toBe(false);
   });
+  it('keeps the complete approved source context only for topics with matched video outcomes', async () => {
+    const sourceContext = 'Test kapsamı: onaylı bölümün bütün açıklaması ve sınırlamaları aynı bağlamda korunur.';
+    const unrelated = { ...approved.topics[0], id: 'unmatched-topic', name: 'Başka konu', sourceContext: 'NEVER_SEND_UNMATCHED_CONTEXT',
+      outcomes: [{ ...approved.outcomes[0], id: 'unmatched:0', topicId: 'unmatched-topic' }] };
+    const scope = { ...approved, topics: [{ ...approved.topics[0], sourceContext }, unrelated], outcomes: [...approved.outcomes, ...unrelated.outcomes] };
+    ai.chatStructured.mockResolvedValueOnce({ overview: 'İki üzeri üç sekizdir.', sections: [{ title: 'Kuvvet', summary: 'İki üzeri üç sekizdir.', outcomeIds: ['approved:0'], timestampSeconds: 0 }], keyPoints: [], excludedContentNote: '' });
+    await (service as any).analyze(video(), { transcript: 'İki üzeri üç sekizdir.', frames: [], audioMinutes: 2 }, scope, ['approved:0']);
+    const payload = JSON.parse(ai.chatStructured.mock.calls[0][0].user);
+    expect(payload.approvedTopics).toEqual([{ id: topicId, name: approved.topics[0].name, subject: approved.topics[0].subject,
+      sourceContext, outcomes: approved.topics[0].outcomes }]);
+    expect(payload.outcomes).toEqual(approved.outcomes);
+    expect(JSON.stringify(payload)).not.toContain('NEVER_SEND_UNMATCHED_CONTEXT');
+  });
+  it('withholds a finished summary when only its approved source context changes while processing', async () => {
+    const scope = { ...approved, topics: [{ ...approved.topics[0], sourceContext: 'Original complete source context.' }] };
+    const changed = { ...scope, topics: [{ ...scope.topics[0], sourceContext: 'Changed complete source context.' }] };
+    const originalVersion = (service as any).scopeVersion(scope);
+    expect((service as any).scopeVersion(changed)).not.toBe(originalVersion);
+    curriculum.requireVideoScope.mockResolvedValueOnce(scope).mockResolvedValueOnce(changed);
+    jest.spyOn(service as any, 'extract').mockResolvedValue({ transcript: 'İki üzeri üç sekizdir.', frames: [], audioMinutes: 2 });
+    jest.spyOn(service as any, 'analyze').mockResolvedValue({ overview: 'İki üzeri üç sekizdir.', sections: [], keyPoints: [], excludedContentNote: '', coverage: { audioMinutes: 2, sampledFrames: 0, note: 'Test' } });
+    ai.chatStructured.mockResolvedValue({ grounded: true, confidence: .95 });
+    await service.processJob({ _id: new Types.ObjectId(jobId), requestedBy: actorId, videoId, curriculumVersion: originalVersion, sourceHash: 'hash', attempts: 1 });
+    expect(curriculum.verifyContent).toHaveBeenCalledWith(scope, expect.any(String), ['approved:0']);
+    expect(jobs.updateOne.mock.calls.some(call => (call[1] as any)?.$set?.summary)).toBe(false);
+    expect(jobs.updateOne).toHaveBeenLastCalledWith(expect.any(Object), expect.objectContaining({ $set: expect.objectContaining({ status: 'failed' }) }));
+  });
   it('withholds a finished analysis if curriculum changed while the worker ran', async () => {
     jest.spyOn(service as any, 'scopeVersion').mockReturnValueOnce('approved-version').mockReturnValueOnce('new-version');
     jest.spyOn(service as any, 'extract').mockResolvedValue({ transcript: '[0–90 saniye] İki üzeri üç sekizdir.', frames: [], audioMinutes: 2 });

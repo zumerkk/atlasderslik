@@ -113,6 +113,8 @@ describe('AtlasAiService authorization and context', () => {
     curriculum = {
       isProductHelp: jest.fn(body => body.mode !== 'image'),
       requireScope: jest.fn().mockResolvedValue({ schoolYear: '2026-2027', grades: [], topics: [{ id: 'topic-1', name: 'Üslü ifadeler', subject: 'Matematik', outcomes: [{ id: 'outcome-1', text: 'Üslü ifadeler', code: 'M.8' }] }], outcomes: [{ id: 'outcome-1', text: 'Üslü ifadeler', code: 'M.8' }], approvedSourceOutcomes: [] }),
+      requirePlanningScope: jest.fn().mockResolvedValue({ schoolYear: '2026-2027', studentId: actorId, topics: [{ id: 'topic-1', name: 'Üslü ifadeler', subject: 'Matematik', approvalHash: 'approved' }] }),
+      isPlanningCurrent: jest.fn().mockResolvedValue(true),
       assertRequest: jest.fn().mockResolvedValue({ allowed: true, reason: '', matchedOutcomeIds: ['outcome-1'] }),
       verifyContent: jest.fn().mockResolvedValue(true),
       verifyProductReply: jest.fn().mockResolvedValue(true),
@@ -888,9 +890,13 @@ describe('AtlasAiService authorization and context', () => {
     const reply = await service.plan(actorId, {});
     expect(reply.plan.days.flatMap(d => d.blocks).filter(b => b.kind !== 'break').every(b => b.topic === 'Üslü ifadeler')).toBe(true);
     expect(JSON.stringify(reply.plan)).not.toContain('Üniversite');
+    expect(curriculum.requireScope).not.toHaveBeenCalled();
+    expect(curriculum.requirePlanningScope).toHaveBeenCalledWith(actorId, actorId);
+    expect(curriculum.isPlanningCurrent).toHaveBeenCalled();
+    expect(ai.chatStructured).not.toHaveBeenCalled();
     await service.savedPlan(actorId);
     const previous = savedPlans.load.mock.calls[0][2];
-    curriculum.requireScope.mockResolvedValue({ topics: [{ name: 'Onayı değişen konu' }] });
+    curriculum.requirePlanningScope.mockResolvedValue({ topics: [{ name: 'Onayı değişen konu', approvalHash: 'changed' }] });
     await service.savedPlan(actorId);
     expect(savedPlans.load.mock.calls[1][2]).not.toBe(previous);
   });
