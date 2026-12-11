@@ -224,6 +224,10 @@ function ChatScopeControls() {
     const noClass = scope?.availability === "no-active-class" && !error;
     const noSubject = scope?.availability === "no-subject-assignment" && !error;
     const selectionRequired = scope?.availability === "selection-required" && !error;
+    // A narrowed response counts only its selected course; other zeroes mean
+    // "not loaded", rather than an actual missing curriculum approval.
+    const approvalKnown = (subject: (typeof subjects)[number]) => !atlas.chatTopicsLoading && !selectionRequired
+        && (!atlas.selectedSubjectId || subject.id === atlas.selectedSubjectId && subject.gradeId === atlas.selectedGradeId);
     const notice = atlas.studentSelectionRequired
         ? atlas.chatStudentsLoading ? "Öğrencilerin hazırlanıyor." : !atlas.chatStudents.length ? "Hesabına bağlı öğrenci bulunmuyor. Öğrenci bağlantısı için kurum yöneticinle görüşebilirsin." : "Eğitim sohbetine başlamak için öğrencini seç."
         : atlas.chatTopicsLoading ? "Sınıfların, derslerin ve onaylı konuların kontrol ediliyor."
@@ -244,14 +248,14 @@ function ChatScopeControls() {
             atlas.selectChatCourse(subject?.gradeId || "", subject?.id || "");
         }}>
             <option value="">{atlas.chatTopicsLoading ? "Dersler yükleniyor…" : atlas.studentSelectionRequired ? "Önce öğrencini seç" : selectionRequired ? "Sınıfını ve dersini seç" : pendingApproval ? "Dersler müfredat onayı bekliyor" : subjects.length ? "Tüm onaylı dersler" : "Ders bulunmuyor"}</option>
-            {subjects.map(subject => <option key={atlasSubjectKey(subject)} value={atlasSubjectKey(subject)}>{subject.gradeLevel}. sınıf · {subject.name}{scope?.grades.length && scope.grades.length > 1 ? ` · ${scope.grades.find(grade => grade.id === subject.gradeId)?.label || ""}` : ""}{!subject.approvedTopicCount ? " · Onay bekliyor" : ""}</option>)}
+            {subjects.map(subject => <option key={atlasSubjectKey(subject)} value={atlasSubjectKey(subject)}>{subject.gradeLevel}. sınıf · {subject.name}{scope?.grades.length && scope.grades.length > 1 ? ` · ${scope.grades.find(grade => grade.id === subject.gradeId)?.label || ""}` : ""}{approvalKnown(subject) && !subject.approvedTopicCount ? " · Onay bekliyor" : ""}</option>)}
         </select></label>
         <label htmlFor={`${scopeId}-topic`}><span>Konu <small>isteğe bağlı</small></span><select id={`${scopeId}-topic`} value={atlas.selectedTopicId} disabled={atlas.studentSelectionRequired || atlas.chatTopicsLoading || !!error || !selectedSubject || !topics.length} onChange={event => atlas.selectChatTopic(event.target.value)}>
             <option value="">{atlas.chatTopicsLoading ? "Onaylı konular yükleniyor…" : atlas.studentSelectionRequired ? "Önce öğrencini seç" : !selectedSubject ? "Önce dersini seç" : !topics.length ? "Onaylı konu bulunmuyor" : "Bu dersin tüm onaylı konuları"}</option>
             {topics.map(topic => <option key={`${topic.gradeId}:${topic.id}`} value={topic.id}>{topic.gradeLevel}. sınıf · {topic.subject} · {topic.name}</option>)}
         </select></label>
         {scope?.grades.length ? <div className={styles.scopeClasses} aria-label="Aktif sınıfların"><span>Aktif sınıf</span>{scope.grades.map(grade => <strong key={grade.id}>{grade.label || `${grade.level}. sınıf`}</strong>)}</div> : null}
-        {subjects.length > 0 && <div className={styles.scopeSubjects} aria-label="Derslerin ve müfredat onayları">{subjects.map(subject => <span key={atlasSubjectKey(subject)} className={subject.approvedTopicCount ? styles.scopeSubjectReady : styles.scopeSubjectPending}>{subject.approvedTopicCount ? <Check size={11} /> : <BookOpen size={11} />}<span>{subject.name}<small>{scope && scope.grades.length > 1 ? `${atlasSubjectClassLabel(subject, scope.grades)} · ` : ""}{selectionRequired ? "Dersini seçerek konuları aç" : subject.approvedTopicCount ? `${subject.approvedTopicCount} onaylı konu` : "Müfredat onayı bekliyor"}</small></span></span>)}</div>}
+        {subjects.length > 0 && <div className={styles.scopeSubjects} aria-label="Derslerin ve müfredat onayları">{subjects.map(subject => <span key={atlasSubjectKey(subject)} className={!approvalKnown(subject) ? styles.scopeSubjectUnloaded : subject.approvedTopicCount ? styles.scopeSubjectReady : styles.scopeSubjectPending}>{approvalKnown(subject) && subject.approvedTopicCount ? <Check size={11} /> : <BookOpen size={11} />}<span>{subject.name}<small>{scope && scope.grades.length > 1 ? `${atlasSubjectClassLabel(subject, scope.grades)} · ` : ""}{!approvalKnown(subject) ? "Konuları görmek için dersi seç" : subject.approvedTopicCount ? `${subject.approvedTopicCount} onaylı konu` : "Müfredat onayı bekliyor"}</small></span></span>)}</div>}
         <p className={styles.chatScopeNotice} role={error ? "alert" : "status"}><span>{error || notice}</span>
             {!atlas.studentSelectionRequired && !atlas.chatTopicsLoading && <button type="button" onClick={() => void (atlas.chatStudentsError ? atlas.refreshChatStudents() : atlas.refreshChatTopics())}>{error ? "Yeniden dene" : "Kapsamı yenile"}</button>}
             {pendingApproval && administrator && <Link href="/admin/topics">Müfredatı tamamla<ArrowUpRight size={12} /></Link>}
