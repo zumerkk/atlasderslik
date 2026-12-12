@@ -16,6 +16,15 @@ describe('AtlasAI request validation', () => {
   const validate = (value: unknown) =>
     pipe.transform(value, { type: 'body', metatype: AtlasChatDto });
 
+  it('accepts a course selection without requiring a topic', async () => {
+    const selection = { gradeId: '507f1f77bcf86cd799439012', subjectId: '507f1f77bcf86cd799439013' };
+    expect(await validate({ message: 'Bu dersin konusunu açıkla', ...selection })).toMatchObject(selection);
+  });
+
+  it.each([{ gradeId: 'invalid' }, { subjectId: 'invalid' }, { gradeId: { $ne: null } }, { subjectId: ['507f1f77bcf86cd799439013'] }])('rejects malformed course selection fields (%p)', async selection => {
+    await expect(validate({ message: 'Soru', ...selection })).rejects.toBeInstanceOf(BadRequestException);
+  });
+
   it('trims valid questions and accepts user/assistant history', async () => {
     const dto = await validate({
       message: '  Kesirleri açıkla  ',

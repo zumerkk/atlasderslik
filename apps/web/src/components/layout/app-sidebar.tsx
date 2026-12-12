@@ -16,6 +16,7 @@ export interface SidebarLink {
     title: string;
     href: string;
     icon: LucideIcon;
+    imageSrc?: string;
     badge?: string;
 }
 
@@ -100,7 +101,7 @@ export function AppSidebar({
                                         : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent/50"
                                 )}
                             >
-                                <Icon className={cn("h-[18px] w-[18px] shrink-0", isActive && "text-blue-400")} />
+                                {item.imageSrc ? <Image src={item.imageSrc} alt="" width={24} height={24} unoptimized className="h-6 w-6 shrink-0 rounded-md" /> : <Icon className={cn("h-[18px] w-[18px] shrink-0", isActive && "text-blue-400")} />}
                                 {!collapsed && <span className="truncate">{item.title}</span>}
                                 {!collapsed && item.badge && (
                                     <span className="ml-auto text-[10px] font-bold bg-blue-500/20 text-blue-300 px-1.5 py-0.5 rounded-md">

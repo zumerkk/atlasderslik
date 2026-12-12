@@ -1,0 +1,15 @@
+# AtlasAI maskotu, ders seçimi ve müfredat kapsamı
+
+AtlasAI ve tarayıcı/telefon simgeleri ana sayfadaki mevcut, gözlüklü Atlas Derslik maskotunu kullanır. Küçük simgeler aynı görselin yüzünü çerçeveler; büyük asistan görünümü orijinal illüstrasyonu gösterir. ICO, SVG, PNG, Apple ve manifest bağlantıları birlikte sürümlenir. Varlıklar `pnpm brand:icons` ile yeniden üretilebilir.
+
+Aynı sınıftaki atamasız eski Fen kaydı gerçek dersle birlikte gösterilmez. Seçenekler sunucunun izin verdiği sınıf–ders çiftlerinin alt kümesidir: mevcut öğretmen ataması önceliklidir; ders kimlikleri ve onaylar başka bir derse taşınmaz. Farklı gerçek grupların İngilizce/Fen dersleri sınıf etiketleriyle ayrı kalır. Mobil tam ekran sohbet alanı seçim kutuları yüzünden kapanmaz.
+
+Resmî kaynakta bütün kazanımlara ortak sözcükler, dilbilgisi, açıklamalar ve sınırlar isteğe bağlı `sourceContext` alanıyla korunur. Bu alan onay hash'inin parçasıdır; değişirse yeniden inceleme gerekir. Alanı bulunmayan eski onayların hash'i değişmez. Kazanım metni 6.000, ortak kaynak bağlamı 12.000, model kapsamının tam JSON'u 300.000 karakterle sınırlıdır; metinler sınırı aşmamak için kırpılmaz. Geniş katalogda kullanıcıya ders/konu seçimi sunulur. Model denetimi, PDF ve video analizi aynı onaylı bağlamı alır.
+
+Haftalık plan, günlük sorunun konu seçimi ve koçluk; tam kaynak metnini modele göndermek yerine yetki, güncel hiyerarşi ve onay hash'i doğrulanmış konu görünümünü kullanır. Eğitim içeriği üretilecekse seçilen konunun tam onaylı kaynağı ayrıca yüklenir. Ödev ekranındaki kısa koç önerileri ve 45 dakikalık çalışma rutini gerçek ölçümlere ve onaylı konu adlarına dayanır; bu belirlenmiş öneriler `aiGenerated: false` döndürür. Sohbetin OpenAI yolu ve istek/yanıt müfredat denetimleri korunur.
+
+2026–2027 kaynak hazırlığı aktif 5–8. sınıf gruplarına yöneliktir: Matematik, Türkçe, Fen, İngilizce, Sosyal Bilgiler, Din Kültürü ve 8. sınıf İnkılap. Yayımlanmış en yeni belge otomatik olarak her sınıfa uygulanmaz; [MEB'in ilgili yıl planları](https://tymm.meb.gov.tr/taslak-cerceve-planlari/temel-egitim) esas alınır. Örneğin Türkçe 6–7'nin planı 2024/20'ye, Türkçe 5'in planı 2026/97'ye dayanır; 8. sınıfta önceki programlar sürer. Kaynak dosyaları, sayfa/hücre konumları, görselden doğrulanan matematik işaretleri, hash'ler ve değişiklik planı özel operasyon kaydında tutulur. Kaynak karşılaştırmasını yapan otomasyon kimliği öğretmen incelemesi yaptığını iddia etmez.
+
+Aktarım; mevcut onayları, videoları, öğretmen atamalarını, öğrenci haklarını, Zoom bağlantılarını ve sağlayıcı ayarlarını değiştirmez. Yeni kayıtlar incelenmiş plan ve kaynak hash'leriyle oluşturulur; geçici işlem hesabı kapatılır. Geri alma yalnız bu işlemin oluşturduğu ve sonradan değiştirilmemiş kayıtlarla sınırlıdır.
+
+Bağımlılık taramasının belirlediği Mongoose ve MongoDB sürücü açıkları için Mongoose 9.12.2 ve MongoDB 7.9.0 sabitlenmiştir. Üretim bağımlılığı taraması, API testleri, gerçek Nest/Mongo yetki senaryoları, video ve satın alma kontrolleri ile API/web üretim derlemeleri yayın öncesinde çalıştırılır. Canlı sürüm ve kontrollü model denemeleri bunlardan ayrıca doğrulanır.
