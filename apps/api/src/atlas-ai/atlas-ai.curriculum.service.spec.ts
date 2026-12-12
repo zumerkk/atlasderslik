@@ -35,6 +35,7 @@ describe('AtlasCurriculumService server-enforced boundary', () => {
     approved.contentHash = curriculumContentHash(approved); approved.approvedHash = approved.contentHash;
     entries.find.mockReturnValue(query([approved]));
     service = new AtlasCurriculumService(ai, users as any, enrollments as any, teaching as any, grades as any, subjects as any, units as any, topics as any, entries as any);
+    jest.spyOn((service as any).logger, 'warn').mockImplementation(() => {});
   });
 
   function subjectProgramFixture(level: number, subjectName: string, program: 'TYMM' | 'PREVIOUS') {
@@ -59,6 +60,56 @@ describe('AtlasCurriculumService server-enforced boundary', () => {
     expect(curriculumContentHash({ ...approved, sourceContext: 'Question tags: Simple Present only.' })).not.toBe(legacy);
   });
 
+  it('constrains both classifiers to exact server outcome IDs and restricts the output enum to matched outcomes', async () => {
+    approved.outcomes.push({ code: 'TEST.2', text: 'Üslü ifadeleri karşılaştırır.' });
+    approved.contentHash = curriculumContentHash(approved); approved.approvedHash = approved.contentHash;
+    const scope = await service.requireScope(actorId), selected = scope.outcomes[1].id;
+    ai.chatStructured.mockResolvedValue({ allowed: true, confidence: .98, matchedOutcomeIds: [selected] });
+    expect((await service.assertRequest(scope, { message: 'Üslü ifadeleri karşılaştır.' })).allowed).toBe(true);
+    const [request, requestSchema] = ai.chatStructured.mock.calls[0];
+    expect(requestSchema.properties.matchedOutcomeIds.items.enum).toEqual(scope.outcomes.map(outcome => outcome.id));
+    expect(requestSchema.properties.matchedOutcomeIds.items.enum).not.toContain('TEST.2');
+    expect(request.system).toContain('approvedScope.topics[].outcomes[].id');
+    expect(await service.verifyContent(scope, 'İfadeleri karşılaştırdık.', [selected])).toBe(true);
+    const [output, outputSchema] = ai.chatStructured.mock.calls[1];
+    expect(outputSchema.properties.matchedOutcomeIds.items.enum).toEqual([selected]);
+    expect(output.system).toContain('approvedTopics[].outcomes[].id');
+    // Independent validation still protects callers using a malfunctioning provider/mock.
+    ai.chatStructured.mockResolvedValue({ allowed: true, confidence: .98, matchedOutcomeIds: ['TEST.2'] });
+    expect((await service.assertRequest(scope, { message: 'Üslü ifadeleri karşılaştır.' })).allowed).toBe(false);
+    expect(await service.verifyContent(scope, 'Açıklama.', [selected])).toBe(false);
+  });
+
+  it.each([
+    [null, 'provider-unavailable'],
+    [{ allowed: false, confidence: .99, matchedOutcomeIds: [] }, 'scope-denied'],
+    [{ allowed: true, confidence: .89, matchedOutcomeIds: ['placeholder'] }, 'low-confidence'],
+    [{ allowed: true, confidence: .98, matchedOutcomeIds: ['official-code-instead-of-id'] }, 'invalid-outcome-ids'],
+    [{ allowed: true, confidence: 5, matchedOutcomeIds: [] }, 'malformed'],
+  ])('records only a fixed rejection category for diagnostic case %#', async (result, category) => {
+    const scope = await service.requireScope(actorId);
+    ai.chatStructured.mockResolvedValue(result);
+    expect((await service.assertRequest(scope, { message: 'PRIVATE_SYNTHETIC_QUESTION' })).allowed).toBe(false);
+    const warn = (service as any).logger.warn;
+    expect(warn).toHaveBeenCalledWith(`AtlasAI curriculum request rejected (${category}).`);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('PRIVATE_SYNTHETIC_QUESTION');
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(scope.outcomes[0].id);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('0.89');
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('matchedOutcomeIds');
+  });
+
+  it('requires topic selection before an enum would exceed the strict provider string limits, preserving the planner view', async () => {
+    approved.outcomes = Array.from({ length: 40 }, (_, index) => ({ code: `TEST.${index}`, text: 'Kısa resmî çıktı.' }));
+    const rows = Array.from({ length: 15 }, () => ({ ...approved, _id: new Types.ObjectId(), topicId: new Types.ObjectId() }));
+    for (const row of rows) { row.contentHash = curriculumContentHash(row); row.approvedHash = row.contentHash; }
+    entries.find.mockReturnValue(query(rows));
+    topics.findById.mockImplementation(key => query({ _id: key, name: approved.topicName, unitId }));
+    expect((await service.resolve(actorId)).availability).toBe('selection-required');
+    await expect(service.resolve(actorId, undefined, undefined, { gradeId: String(gradeId), subjectId: String(subjectId) })).rejects.toThrow('kapsamı çok geniş');
+    expect((await service.requirePlanningScope(actorId, actorId)).topics).toHaveLength(15);
+    expect(ai.chatStructured).not.toHaveBeenCalled();
+  });
+
   it('retains complete reviewed unit constraints in request and matched-output review, and invalidates changed context', async () => {
     approved.sourceContext = 'Target grammatical structures: Simple Present. Do not introduce Perfect Tenses.';
     approved.outcomes[0].text = 'Öğrenme süreci. '.repeat(140);
@@ -69,8 +120,11 @@ describe('AtlasCurriculumService server-enforced boundary', () => {
     ai.chatStructured.mockResolvedValue({ allowed: true, matchedOutcomeIds: [scope.outcomes[0].id], confidence: .98 });
     expect((await service.assertRequest(scope, { message: 'Örnek verir misin?' })).allowed).toBe(true);
     expect(JSON.parse(ai.chatStructured.mock.calls[0][0].user).approvedScope.topics[0].sourceContext).toBe(approved.sourceContext);
+    expect(ai.chatStructured.mock.calls[0][0].system).toContain('sourceContext alanındaki ONAYLI ortak ünite');
+    expect(ai.chatStructured.mock.calls[0][0].system).toContain('yeni kazanım veya başka ders/sınıf izni oluşturmaz');
     expect(await service.verifyContent(scope, 'Açıklama.', [scope.outcomes[0].id])).toBe(true);
     expect(JSON.parse(ai.chatStructured.mock.calls[1][0].user).approvedTopics[0].sourceContext).toBe(approved.sourceContext);
+    expect(ai.chatStructured.mock.calls[1][0].system).toContain('sourceContext alanındaki ONAYLI ortak ünite');
     approved.sourceContext += ' Changed after approval.';
     expect((await service.resolve(actorId)).outcomes).toEqual([]);
     expect(await service.isCurrent(actorId, scope)).toBe(false);
@@ -196,14 +250,109 @@ describe('AtlasCurriculumService server-enforced boundary', () => {
     expect(scope.outcomes).toEqual([]);
   });
 
-  it.each(['manual', undefined])('preserves independent %s institution fallback in subject metadata', async source => {
+  it.each(['manual', undefined])('hides empty unassigned global catalog rows for %s institution access', async source => {
     entries.find.mockReturnValue(query([]));
     enrollments.find.mockReturnValue(query([{ gradeId, accessSource: source }]));
     subjects.find.mockReturnValue(query([{ _id: subjectId, name: 'Ortak İngilizce', gradeLevel: 8, isActive: true }]));
     const scope = await service.resolve(actorId);
-    expect(scope.subjects).toEqual([{ id: String(subjectId), name: 'Ortak İngilizce', gradeId: String(gradeId), gradeLevel: 8, approvedTopicCount: 0,
-      hasTeachingAssignment: false, hasClassBinding: false }]);
+    expect(scope.subjects).toEqual([]);
+    expect(scope.availability).toBe('no-subject-assignment');
+  });
+
+  it.each([UserRole.STUDENT, UserRole.PARENT])('hides a grade-eight Social Studies catalog ghost for %s without hiding reviewed manual courses', async role => {
+    const ghostId = new Types.ObjectId('507f1f77bcf86cd799439018');
+    users.findById.mockImplementation(key => query({ _id: key, role: String(key) === actorId ? role : UserRole.STUDENT,
+      isActive: true, ...(String(key) !== actorId ? { parentId: actorId } : {}) }));
+    subjects.find.mockReturnValue(query([
+      { _id: subjectId, name: 'Matematik', gradeLevel: 8, isActive: true },
+      { _id: ghostId, name: 'Sosyal Bilgiler', gradeLevel: 8, isActive: true },
+    ]));
+    subjects.findById.mockReturnValue(query({ _id: subjectId, name: 'Matematik', gradeLevel: 8, isActive: true }));
+    entries.find.mockImplementation(filter => query([approved].filter(sift(filter))));
+    const child = role === UserRole.PARENT ? studentId : undefined;
+    const scope = await service.requireScope(actorId, child);
+    expect(scope.subjects.map(subject => subject.id)).toEqual([String(subjectId)]);
+    expect(scope.topics.map(topic => topic.id)).toEqual([String(topicId)]);
+    expect(entries.find).toHaveBeenCalledWith({ status: 'approved', schoolYear: atlasAcademicYear(), $or: [
+      { gradeId, subjectId }, { gradeId, subjectId: ghostId },
+    ] });
+    expect(entries.find.mock.results[0].value.select).toHaveBeenCalledWith('gradeId subjectId');
+    await expect(service.resolve(actorId, child, undefined, { gradeId: String(gradeId), subjectId: String(ghostId) }))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    expect(ai.chatStructured).not.toHaveBeenCalled();
+  });
+
+  it('keeps genuinely assigned and class-bound manual courses visible before approval', async () => {
+    const boundId = new Types.ObjectId('507f1f77bcf86cd799439018');
+    subjects.find.mockReturnValue(query([
+      { _id: subjectId, name: 'Atanmış ortak ders', gradeLevel: 8, isActive: true },
+      { _id: boundId, name: 'Sınıfa bağlı ders', gradeId, gradeLevel: 8, isActive: true },
+    ]));
+    teaching.find.mockReturnValue(query([{ gradeId, subjectId }]));
+    entries.find.mockReturnValue(query([]));
+    const scope = await service.resolve(actorId);
+    expect(scope.subjects.map(subject => [subject.id, subject.hasTeachingAssignment, subject.hasClassBinding]))
+      .toEqual([[String(subjectId), true, false], [String(boundId), false, true]]);
     expect(scope.availability).toBe('approval-required');
+    expect(scope.outcomes).toEqual([]);
+    await expect(service.requireScope(actorId)).rejects.toBeInstanceOf(BadRequestException);
+    expect(ai.chatStructured).not.toHaveBeenCalled();
+  });
+
+  it('preserves other reviewed global course metadata when the selected course narrows topic counts', async () => {
+    const otherSubjectId = new Types.ObjectId('507f1f77bcf86cd799439018');
+    const catalog = [
+      { _id: subjectId, name: 'Matematik', gradeLevel: 8, isActive: true },
+      { _id: otherSubjectId, name: 'İngilizce', gradeLevel: 8, isActive: true },
+    ];
+    subjects.find.mockReturnValue(query(catalog));
+    subjects.findById.mockImplementation(key => query(catalog.find(subject => String(subject._id) === String(key))));
+    const other = { ...approved, _id: new Types.ObjectId(), subjectId: otherSubjectId, subjectName: 'İngilizce' };
+    other.contentHash = curriculumContentHash(other); other.approvedHash = other.contentHash;
+    entries.find.mockImplementation(filter => query([approved, other].filter(sift(filter))));
+    const selection = { gradeId: String(gradeId), subjectId: String(subjectId) };
+    const scope = await service.resolve(actorId, undefined, undefined, selection);
+    expect(scope.subjects.map(subject => [subject.id, subject.approvedTopicCount])).toEqual([
+      [String(subjectId), 1], [String(otherSubjectId), 0],
+    ]);
+    expect(scope.topics.map(topic => topic.subjectId)).toEqual([String(subjectId)]);
+    expect(entries.find.mock.calls[0][0]).not.toHaveProperty('subjectId');
+  });
+
+  it.each(['old-year', 'draft', 'revoked', 'foreign-class'])('does not treat %s entries as current exact-class catalog evidence', async variant => {
+    subjects.find.mockReturnValue(query([{ _id: subjectId, name: 'Atamasız ortak ders', gradeLevel: 8, isActive: true }]));
+    const evidence = { ...approved,
+      ...(variant === 'old-year' ? { schoolYear: '2025-2026' } : {}),
+      ...(variant === 'draft' || variant === 'revoked' ? { status: variant } : {}),
+      ...(variant === 'foreign-class' ? { gradeId: new Types.ObjectId('507f1f77bcf86cd799439018') } : {}),
+    };
+    entries.find.mockImplementation(filter => query([evidence].filter(sift(filter))));
+    const scope = await service.resolve(actorId);
+    expect(scope.subjects).toEqual([]);
+    expect(scope.outcomes).toEqual([]);
+    await expect(service.requireScope(actorId)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('never treats catalog approval presence as model authorization after the reviewed content changes', async () => {
+    subjects.find.mockReturnValue(query([{ _id: subjectId, name: 'Matematik', gradeLevel: 8, isActive: true }]));
+    approved.approvedHash = 'no-longer-valid';
+    entries.find.mockImplementation(filter => query([approved].filter(sift(filter))));
+    const scope = await service.resolve(actorId);
+    expect(scope.subjects.map(subject => subject.id)).toEqual([String(subjectId)]);
+    expect(scope.availability).toBe('approval-required');
+    expect(scope.outcomes).toEqual([]);
+    await expect(service.requireScope(actorId)).rejects.toBeInstanceOf(BadRequestException);
+    expect(ai.chatStructured).not.toHaveBeenCalled();
+  });
+
+  it('preserves the administrator catalog of unassigned global courses before approval', async () => {
+    users.findById.mockReturnValue(query({ _id: actorId, role: UserRole.ADMIN, isActive: true }));
+    subjects.find.mockReturnValue(query([{ _id: subjectId, name: 'Sosyal Bilgiler', gradeLevel: 8, isActive: true }]));
+    entries.find.mockReturnValue(query([]));
+    const scope = await service.resolve(actorId);
+    expect(scope.subjects.map(subject => subject.id)).toEqual([String(subjectId)]);
+    expect(scope.availability).toBe('approval-required');
+    expect(entries.find).toHaveBeenCalledTimes(1);
   });
 
   it('reports missing subject assignment for a valid paid class without inferring access from the level', async () => {

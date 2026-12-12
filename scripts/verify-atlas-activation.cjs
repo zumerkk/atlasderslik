@@ -141,7 +141,8 @@ async function main() {
     assert.deepEqual(manualScope.grades.map(g => g.id), [String(ownClass._id)]);
     assert.equal(manualScope.availability, 'approval-required');
     assert.ok(manualScope.subjects.some(s => s.id === String(science._id)));
-    assert.ok(manualScope.subjects.some(s => s.id === String(globalUnassigned._id)), 'manual/legacy level fallback remains supported');
+    assert.ok(!manualScope.subjects.some(s => s.id === String(globalUnassigned._id)), 'an unused global catalog row is hidden until this exact class has reviewed curriculum');
+    assert.ok(manualScope.subjects.some(s => s.id === String(ownBound._id)), 'a real class-bound course remains visible before approval');
     assert.ok(manualScope.subjects.every(s => s.gradeId === String(ownClass._id)));
     assert.ok(!manualScope.subjects.some(s => [String(foreignBound._id), String(inactiveSubject._id)].includes(s.id)));
     assert.equal(manualScope.topics.length, 0); assert.equal(manualScope.outcomes.length, 0);
@@ -168,6 +169,7 @@ async function main() {
     await assert.rejects(curriculum.requireScope(String(users.paid._id), undefined, undefined, ownSelection), BadRequestException);
     await call('get', `/atlas-ai/curriculum/scope?gradeId=${parallelClass._id}`, 'paid', undefined, 403);
     await call('get', `/atlas-ai/curriculum/scope?gradeId=${ownClass._id}&subjectId=${globalUnassigned._id}`, 'paid', undefined, 403);
+    await call('get', `/atlas-ai/curriculum/scope?gradeId=${ownClass._id}&subjectId=${globalUnassigned._id}`, 'manual', undefined, 403);
     await call('get', `/atlas-ai/curriculum/scope?gradeId=${ownClass._id}&subjectId=${foreignBound._id}`, 'teacher', undefined, 403);
     checked('real requireScope remains closed before review and HTTP selections cannot broaden a class or subject grant');
 

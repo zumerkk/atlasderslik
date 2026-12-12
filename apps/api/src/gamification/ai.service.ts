@@ -26,6 +26,7 @@ interface Provider {
 
 type ProviderResponse = {
     status?: string;
+    incomplete_details?: { reason?: string };
     output?: { type?: string; result?: string; content?: { type?: string; text?: string; refusal?: string }[] }[];
     choices?: { finish_reason?: string; message?: { content?: string } }[];
     usage?: { input_tokens?: number; output_tokens?: number };
@@ -300,10 +301,22 @@ export class AiService {
             ...this.requestBody(provider, opts),
             text: { format: { type: 'json_schema', name, strict: true, schema } },
         }, 120000);
-        if (result?.status !== 'completed') return null;
+        if (result?.status !== 'completed') {
+            // Diagnose the transport boundary without logging source material,
+            // student requests, provider bodies or credentials.
+            const reason = result?.incomplete_details?.reason;
+            const detail = result?.status === 'incomplete'
+                ? (reason === 'max_output_tokens' || reason === 'content_filter' ? reason : 'unknown')
+                : result?.status === 'failed' ? 'failed' : 'unavailable';
+            this.logger.warn(`OpenAI structured response not completed (${detail}).`);
+            return null;
+        }
         try {
             const content = (result.output || []).filter(item => item.type === 'message').flatMap(item => item.content || []);
-            if (content.some(item => item.type === 'refusal')) return null;
+            if (content.some(item => item.type === 'refusal')) {
+                this.logger.warn('OpenAI structured response refused.');
+                return null;
+            }
             const raw = content.filter(item => item.type === 'output_text').map(item => item.text || '').join('');
             return JSON.parse(raw) as T;
         } catch { this.logger.warn('OpenAI returned invalid structured output.'); return null; }

@@ -26,4 +26,16 @@ describe('OpenAI structured request', () => {
     global.fetch = jest.fn(); const ai = create({ GROQ_API_KEY: 'test' });
     await expect(ai.chatStructured({ system: 'scope', user: 'test' }, {}, 'scope')).resolves.toBeNull(); expect(global.fetch).not.toHaveBeenCalled();
   });
+  it.each(['max_output_tokens', 'content_filter', 'PRIVATE_PROVIDER_BODY'])('fails closed with safe incomplete diagnostics (%s)', async reason => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({
+      status: 'incomplete', incomplete_details: { reason },
+      output: [{ type: 'message', content: [{ type: 'output_text', text: '{"allowed":true,"private":"PRIVATE_STUDENT_TEXT"}' }] }],
+    }) });
+    const ai = create({ OPENAI_API_KEY: 'PRIVATE_TEST_SECRET', GROQ_API_KEY: 'other' });
+    const warning = jest.spyOn((ai as any).logger, 'warn').mockImplementation(() => undefined);
+    await expect(ai.chatStructured({ system: 'scope', user: 'PRIVATE_STUDENT_TEXT' }, {}, 'scope')).resolves.toBeNull();
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(warning).toHaveBeenCalledWith(`OpenAI structured response not completed (${reason === 'PRIVATE_PROVIDER_BODY' ? 'unknown' : reason}).`);
+    expect(JSON.stringify(warning.mock.calls)).not.toMatch(/PRIVATE_/);
+  });
 });
