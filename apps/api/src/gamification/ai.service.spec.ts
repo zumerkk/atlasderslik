@@ -43,7 +43,7 @@ describe('AI provider boundary', () => {
 
     it.each([[401, 'rejected'], [403, 'access-denied'], [404, 'access-denied'], [429, 'rate-limited'], [503, 'unreachable']])(
         'returns only a bounded reason for model probe HTTP %s', async (status, state) => {
-            const service = create({ OPENAI_API_KEY: 'private-test-key' });
+            const service = create({ OPENAI_API_KEY: 'sk-private-test-key' });
             fetchMock.mockResolvedValue({ status, ok: false, json: async () => ({ error: 'PRIVATE_BODY' }) });
             await expect(service.checkModelAccess()).resolves.toEqual({ state });
             expect(service.openAiAuthState).toBe('unverified');
@@ -56,19 +56,43 @@ describe('AI provider boundary', () => {
         ['organization_deactivated', 'organization-denied'], ['unexpected', 'rejected'],
     ])('maps only known model check error codes (%s) without returning private fields', async (code, state) => {
         fetchMock.mockResolvedValue({ status: 401, json: async () => ({ error: { code, message: 'PRIVATE' } }) });
-        await expect(create({ OPENAI_API_KEY: 'fixture-key' }).checkModelAccess()).resolves.toEqual({ state });
+        await expect(create({ OPENAI_API_KEY: 'sk-fixture' }).checkModelAccess()).resolves.toEqual({ state });
         expect(budget.reserve).not.toHaveBeenCalled();
     });
 
-    it('rejects a truncated key before sending any request', async () => {
-        await expect(create({ OPENAI_API_KEY: 'sk-abc...xyz' }).checkModelAccess()).resolves.toEqual({ state: 'key-format' });
+    it.each([
+        ['Incorrect API key provided: PRIVATE', 'invalid-key'],
+        ['Your IP address is not allowed by the IP allowlist', 'ip-denied'],
+        ['You must be a member of an organization to use the API.', 'organization-denied'],
+        ['Unknown credential failure PRIVATE', 'rejected'],
+    ])('classifies a 401 with no error code without reflecting provider messages (%s)', async (message, state) => {
+        fetchMock.mockResolvedValue({ status: 401, json: async () => ({ error: { code: null, message } }) });
+        await expect(create({ OPENAI_API_KEY: 'sk-fixture' }).checkModelAccess()).resolves.toEqual({ state });
+        expect(budget.reserve).not.toHaveBeenCalled();
+    });
+
+    it.each(['sk-abc...xyz', 'sk-proj-***masked', 'proj_fixture', 'sk-admin-fixture', 'sk-first sk-other'])('rejects a malformed or inappropriate key before the probe (%s)', async value => {
+        await expect(create({ OPENAI_API_KEY: value }).checkModelAccess()).resolves.toEqual({ state: 'key-format' });
         expect(fetchMock).not.toHaveBeenCalled();
     });
 
-    it.each(['Bearer sk-fixture', 'OPENAI_API_KEY="sk-fixture"'])('uses one authorization scheme for a pasted credential (%s)', async value => {
+    it.each(['Bearer sk-fixture', 'OPENAI_API_KEY="sk-fixture"', 'Authorization: Bearer sk-fixture', 'sk-fixture\\n'])('uses one authorization scheme for a pasted credential (%s)', async value => {
         fetchMock.mockResolvedValue({ status: 401, json: async () => null });
         await create({ OPENAI_API_KEY: value }).checkModelAccess();
         expect(fetchMock.mock.calls[0][1].headers.Authorization).toEqual('Bearer sk-fixture');
+    });
+
+    it('records only a valid support reference when a provider refuses a key', async () => {
+        const warning = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+        try {
+            for (const id of ['PRIVATE', 'req_0123456789abcdef']) {
+                fetchMock.mockResolvedValueOnce(new Response('PRIVATE', { status: 401, headers: { 'x-request-id': id } }));
+                await expect(create({ OPENAI_API_KEY: 'sk-fixture' }).checkModelAccess()).resolves.toEqual({ state: 'rejected' });
+            }
+            expect(warning.mock.calls).toEqual([[{
+                event: 'OPENAI_MODEL_CHECK_REJECTED', requestId: 'req_0123456789abcdef', reason: 'rejected',
+            }]]);
+        } finally { warning.mockRestore(); }
     });
 
     it('disables probes when access is paused and rejects unpriced review models before any network request', async () => {

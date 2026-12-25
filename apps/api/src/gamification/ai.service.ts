@@ -36,23 +36,40 @@ export type OpenAiAuthState = 'unverified' | 'rejected' | 'verified';
 
 // A pasted header or .env line may have wrapped the complete key.
 function openAiCredential(value?: string) {
-    return value?.trim().replace(/^OPENAI_API_KEY\s*=\s*/i, '')
-        .replace(/^(['"])(sk-[\w-]+)\1$/, '$2').replace(/^Bearer\s+(?=sk-)/i, '');
+    const input = value?.trim();
+    if (!input) return undefined;
+    // Extract a single whole credential. Never join fragments or select one of several keys.
+    const key = /^(?:(?:export\s+)?OPENAI_API_KEY\s*=\s*)?(?:Authorization:\s*)?(?:Bearer\s+)?(['"]?)(sk-[\w-]+)\1(?:\\r)?(?:\\n)?$/i.exec(input);
+    return key?.[2] ?? input;
 }
 
 // The provider's error message can contain parts of the credential.
-// Only map known codes from the explicit admin metadata check.
+// Classify only the explicit admin metadata check.
 async function modelAuthenticationFailure(response: Response) {
     try {
-        const data = await response.json() as { error?: { code?: unknown } };
-        switch (data?.error?.code) {
+        const data = await response.json() as { error?: { code?: unknown; type?: unknown; message?: unknown } };
+        const error = data?.error;
+        switch (error?.code ?? error?.type) {
+            case 'key_expired':
+            case 'api_key_revoked':
             case 'invalid_api_key': return { state: 'invalid-key' as const };
+            case 'ip_not_in_allowlist':
             case 'ip_not_authorized':
             case 'ip_not_allowed': return { state: 'ip-denied' as const };
+            case 'project_not_found':
+            case 'invalid_project':
             case 'organization_deactivated':
             case 'invalid_organization':
             case 'organization_not_found': return { state: 'organization-denied' as const };
         }
+        // Some 401s have a null code. Do not include the message, even partially, in logs or responses.
+        const message = typeof error?.message === 'string' ? error.message : '';
+        if (/\bIP (?:address )?(?:is )?not (?:authorized|allowed)|IP allowlist/i.test(message))
+            return { state: 'ip-denied' as const };
+        if (/must be a member of an organization|does not have access to (?:this |the )?(?:project|organization)|(?:organization|project) (?:has been |is )?deactivated/i.test(message))
+            return { state: 'organization-denied' as const };
+        if (/(?:incorrect|invalid|revoked|expired) api key|api key (?:has been |is )?(?:revoked|expired|invalid|disabled)/i.test(message))
+            return { state: 'invalid-key' as const };
     } catch { /* Missing or malformed JSON still indicates an authentication failure. */ }
     return { state: 'rejected' as const };
 }
@@ -138,7 +155,7 @@ export class AiService {
     async checkModelAccess() {
         const provider = this.providers.find(item => item.name === 'openai');
         if (!provider) return { state: 'unconfigured' as const };
-        if (/[\s"'…]|\.\.\.|^\$|^\{\{|^<|^OPENAI_API_KEY$/i.test(provider.apiKey))
+        if (/[\s"'…*•]|\.\.\.|^\$|^\{\{|^<|^OPENAI_API_KEY$|^(?:org-|proj_|sk-admin-)/i.test(provider.apiKey))
             return { state: 'key-format' as const };
         if (!OPENAI_RATES.has(provider.model)) return { state: 'invalid-model' as const };
         try {
@@ -149,7 +166,17 @@ export class AiService {
                     method: 'GET', headers: { Authorization: 'Bearer ' + provider.apiKey },
                     signal, redirect: 'error', cache: 'no-store',
                 });
-                if (response.status === 401) return modelAuthenticationFailure(response);
+                if (response.status === 401) {
+                    const failure = await modelAuthenticationFailure(response);
+                    // A support reference lets the operator trace ambiguous refusals without logging the response.
+                    const requestId = response.headers?.get('x-request-id');
+                    if (requestId && /^req_[a-f0-9]{16,64}$/i.test(requestId)) {
+                        this.logger.warn({ event: 'OPENAI_MODEL_CHECK_REJECTED', requestId, reason: failure.state });
+                    }
+                    if (failure.state === 'rejected' && !provider.apiKey.startsWith('sk-'))
+                        return { state: 'key-format' as const };
+                    return failure;
+                }
                 if (response.status === 403 || response.status === 404) return { state: 'access-denied' as const };
                 if (response.status === 429) return { state: 'rate-limited' as const };
                 if (!response.ok) return { state: 'unreachable' as const };
