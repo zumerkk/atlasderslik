@@ -203,12 +203,13 @@ function Composer() {
 
 function ThinkingResponse() {
     const atlas = useAtlasAI();
+    const topicStudy = atlas.pending?.content === "Konuyu çalış" && !atlas.pending.image;
     const [waitSeconds, setWaitSeconds] = useState(0);
     useEffect(() => {
         const timer = setInterval(() => setWaitSeconds((seconds) => seconds + 1), 1000);
         return () => clearInterval(timer);
     }, []);
-    return <div className={styles.thinking} role="status"><AtlasMascot size="small" state="thinking" /><div><strong>{atlas.mode === "image" ? "Fikrini bir eğitim görseline dönüştürüyorum…" : waitSeconds > 45 ? "Sorunu dikkatle inceliyorum…" : waitSeconds > 12 ? "Bilgileri bir araya getiriyorum…" : "Birlikte düşünelim…"}</strong><span>{atlas.mode === "image" ? "Görselin hazırlanması birkaç dakika sürebilir." : waitSeconds > 45 ? "Biraz uzun sürdü, yanıtını hazırlamaya devam ediyorum." : "Sana özel bir yanıt hazırlıyorum."}</span><div className={styles.thinkingDots}><i /><i /><i /></div></div></div>;
+    return <div className={styles.thinking} role="status"><AtlasMascot size="small" state="thinking" /><div><strong>{topicStudy ? "Onaylı konu kaydını açıyorum…" : atlas.mode === "image" ? "Fikrini bir eğitim görseline dönüştürüyorum…" : waitSeconds > 45 ? "Sorunu dikkatle inceliyorum…" : waitSeconds > 12 ? "Bilgileri bir araya getiriyorum…" : "Birlikte düşünelim…"}</strong><span>{topicStudy ? "Kayıtlı kazanımlar ve kaynak bilgisi getiriliyor." : atlas.mode === "image" ? "Görselin hazırlanması birkaç dakika sürebilir." : waitSeconds > 45 ? "Biraz uzun sürdü, yanıtını hazırlamaya devam ediyorum." : "Sana özel bir yanıt hazırlıyorum."}</span><div className={styles.thinkingDots}><i /><i /><i /></div></div></div>;
 }
 
 function ChatScopeControls() {
@@ -224,6 +225,8 @@ function ChatScopeControls() {
     const noClass = scope?.availability === "no-active-class" && !error;
     const noSubject = scope?.availability === "no-subject-assignment" && !error;
     const selectionRequired = scope?.availability === "selection-required" && !error;
+    const selectedTopic = topics.find(topic => topic.id === atlas.selectedTopicId
+        && topic.gradeId === atlas.selectedGradeId && topic.subjectId === atlas.selectedSubjectId);
     // A narrowed response counts only its selected course; other zeroes mean
     // "not loaded", rather than an actual missing curriculum approval.
     const approvalKnown = (subject: (typeof subjects)[number]) => !atlas.chatTopicsLoading && !selectionRequired
@@ -236,6 +239,7 @@ function ChatScopeControls() {
         : selectionRequired ? "Sınıfını ve dersini aşağıdan seç; o dersin onaylı konularını birlikte açalım."
         : pendingApproval ? "Sınıfın ve derslerin aşağıda görünüyor. Ders soruları, görseller ve PDF için güncel müfredat onayı bekleniyor. Bu sırada Atlas ile selamlaşabilir, platform kullanımı için yardım alabilirsin."
         : selectedSubject && !selectedSubject.approvedTopicCount ? "Seçtiğin ders için müfredat onayı bekleniyor. Ders soruları, görseller ve PDF henüz hazır değil; selamlaşma ve platform yardımı kullanılabilir."
+        : atlas.status?.available === false && atlas.role === "STUDENT" && topics.length ? "Onaylı konuların kullanılabilir. Konu listesinden tek bir konu seçip “Konuyu çalış” ile kayıtlı kaynak bilgisini açabilirsin."
         : atlas.chatTopics.length ? "Ders seçtiğinde o dersin tüm onaylı konularını sorabilirsin. İstersen bir konu seçerek kapsamı daralt; her sınıf, ders ve konu sohbeti ayrı tutulur."
         : "Ders kapsamı henüz hazır değil. Sınıf ve konu bilgilerini yeniden kontrol edebilirsin.";
     return <div className={styles.chatScopeControls} aria-label="Sohbetin öğrenci ve konu seçimi">
@@ -260,6 +264,16 @@ function ChatScopeControls() {
             {!atlas.studentSelectionRequired && !atlas.chatTopicsLoading && <button type="button" onClick={() => void (atlas.chatStudentsError ? atlas.refreshChatStudents() : atlas.refreshChatTopics())}>{error ? "Yeniden dene" : "Kapsamı yenile"}</button>}
             {pendingApproval && administrator && <Link href="/admin/topics">Müfredatı tamamla<ArrowUpRight size={12} /></Link>}
         </p>
+        {atlas.role === "STUDENT" && <div className={styles.topicStudy} aria-label="Onaylı konu çalışması">
+            <div><strong>{selectedTopic ? selectedTopic.name : "Onaylı konunla çalış"}</strong><p>{selectedTopic
+                ? "Kayıtlı kazanımları, kaynak bilgisini ve çalışma adımlarını aç. Bu işlem yeni bir yapay zekâ yanıtı üretmez; sohbet geçmişin ve fotoğrafların gönderilmez."
+                : error ? "Konu listesi doğrulanamadı. Yukarıdaki açıklamayı kontrol et; bağlantı sorunu varsa kapsamı yenileyerek yeniden dene."
+                : noClass || noSubject ? "Konu çalışmasına erişmek için kurumunun sınıf ve ders kayıtlarını doğrulaması gerekiyor."
+                : selectionRequired ? "Önce sınıfını ve dersini seç; ardından açılan onaylı konulardan birini seç."
+                : pendingApproval ? "Kurumun bu dersin güncel müfredatını onayladığında bir konu seçerek çalışabilirsin."
+                : "Yukarıdan dersini ve onaylı bir konu seç. Dersin tüm konuları seçiliyken tek konu çalışması açılamaz."}</p></div>
+            <button type="button" disabled={!selectedTopic || !!error || atlas.chatTopicsLoading || atlas.loading || atlas.studentSelectionRequired} onClick={() => void atlas.studyTopic()}><BookOpen size={15} />Konuyu çalış</button>
+        </div>}
     </div>;
 }
 
@@ -285,14 +299,14 @@ function ChatPanel({ compact = false, onNavigate }: { compact?: boolean; onNavig
             </div>
         </div>
         <ChatScopeControls key={`${atlas.accountId}:${atlas.selectedStudentId}`} />
-        {atlas.status && !atlas.status.available && <div className={styles.statusBanner} role="status"><span>{administrator ? atlas.status.message || "AtlasAI kullanım durumunu yönetim ekranından kontrol edin." : atlas.status.connectionFailed ? "AtlasAI bağlantısı kurulamadı. Sorun burada duruyor; bağlantıyı yeniden kontrol edebilirsin." : "AtlasAI şu anda yeni yanıt hazırlayamıyor. Gelişim kayıtlarını inceleyebilir veya daha sonra yeniden deneyebilirsin."}</span><button onClick={() => void atlas.refreshStatus()}>Yenile</button></div>}
+        {atlas.status && !atlas.status.available && <div className={styles.statusBanner} role="status"><span>{administrator ? atlas.status.message || "AtlasAI kullanım durumunu yönetim ekranından kontrol edin." : atlas.status.connectionFailed ? "AtlasAI bağlantısı kurulamadı. Yazdığın soru burada duruyor; bağlantıyı yeniden kontrol edebilirsin." : atlas.role === "STUDENT" ? "Sohbet ve görsel yanıtları şu anda kullanılamıyor. Onaylı bir konu seçip “Konuyu çalış” ile kayıtlı kaynak metnini açabilir; gelişim kayıtlarını ve mevcut planlarını inceleyebilirsin." : "Sohbet ve görsel yanıtları şu anda kullanılamıyor. Gelişim kayıtlarını ve mevcut planlarını inceleyebilir veya daha sonra yeniden deneyebilirsin."}</span><button onClick={() => void atlas.refreshStatus()}>Bağlantıyı yenile</button></div>}
         <div className={styles.chatScroll} ref={scrollRef} onScroll={() => { const el = scrollRef.current; if (el) setAwayFromBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 180); }}>
             {!atlas.messages.length && !atlas.pending ? <div className={`${styles.welcome} ${!atlas.educationReady ? styles.welcomeWaiting : ""}`}>
                 <AtlasMascot size={compact ? "normal" : "large"} state={atlas.listening ? "listening" : "idle"} />
                 <span className={styles.welcomeEyebrow}>ATLAS DERSLİK&apos;İN EĞİTİM ASİSTANI</span>
                 <h2>Merhaba{atlas.name ? ` ${atlas.name}` : ""}, ben Atlas<span>AI.</span></h2>
-                <p>{!atlas.educationReady ? "Sınıfını ve derslerini burada takip edebilirsin. Ders kapsamın hazırlanırken selamlaşabilir, platformu birlikte keşfedebiliriz." : atlas.role === "ADMIN" ? "Sistemi inceleyelim, eğitim için daha fazlasını birlikte yapalım. Nereden başlayalım?" : atlas.role === "PARENT" ? "Çocuğunun öğrenme yolculuğunu birlikte takip edelim. Bugün sana nasıl yardımcı olabilirim?" : "Bir soruyu çözelim, bir konuyu keşfedelim ya da birlikte plan yapalım. Bugün aklında ne var?"}</p>
-                <div className={styles.starterGrid}>{starters.map((starter) => <button className={styles.starter} key={starter.title} onClick={() => starter.target && onNavigate ? onNavigate(starter.target) : void atlas.send(starter.prompt)} disabled={atlas.loading || (starter.education && !atlas.educationReady) || (atlas.studentSelectionRequired && !(starter.target && onNavigate))}><span className={styles.starterIcon}><starter.icon size={18} /></span><span><strong>{starter.title}</strong><small>{starter.description}</small></span><ArrowUpRight size={16} className={styles.starterArrow} /></button>)}</div>
+                <p>{atlas.status && !atlas.status.available ? atlas.role === "STUDENT" ? "Onaylı bir konu seçerek kayıtlı kazanımlarla çalışabilirsin. Gelişim kayıtların ve mevcut çalışma planların da burada." : "Gelişim kayıtlarını ve mevcut çalışma planlarını inceleyebilirsin. Yeni sohbet yanıtları için bağlantıyı yeniden kontrol et." : !atlas.educationReady ? "Sınıfını ve derslerini burada takip edebilirsin. Ders kapsamın hazırlanırken selamlaşabilir, platformu birlikte keşfedebiliriz." : atlas.role === "ADMIN" ? "Sistemi inceleyelim, eğitim için daha fazlasını birlikte yapalım. Nereden başlayalım?" : atlas.role === "PARENT" ? "Çocuğunun öğrenme yolculuğunu birlikte takip edelim. Bugün sana nasıl yardımcı olabilirim?" : "Bir soruyu çözelim, bir konuyu keşfedelim ya da birlikte plan yapalım. Bugün aklında ne var?"}</p>
+                <div className={styles.starterGrid}>{starters.map((starter) => <button className={styles.starter} key={starter.title} onClick={() => starter.target && onNavigate ? onNavigate(starter.target) : void atlas.send(starter.prompt)} disabled={atlas.loading || (starter.education && (!atlas.educationReady || atlas.status?.available === false)) || (atlas.studentSelectionRequired && !(starter.target && onNavigate))}><span className={styles.starterIcon}><starter.icon size={18} /></span><span><strong>{starter.title}</strong><small>{starter.description}</small></span><ArrowUpRight size={16} className={styles.starterArrow} /></button>)}</div>
             </div> : <div className={styles.messages} role="log" aria-label="Sohbet mesajları" aria-live="polite" aria-relevant="additions">
                 {atlas.messages.map((message) => <Message key={`${atlas.conversationScopeKey}:${message.id}`} message={message} />)}
                 {atlas.pending && <Message message={atlas.pending} />}

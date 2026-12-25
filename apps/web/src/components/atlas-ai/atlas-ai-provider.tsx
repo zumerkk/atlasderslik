@@ -77,6 +77,7 @@ interface AtlasContextValue {
     status: AtlasStatus | null;
     refreshStatus: () => Promise<void>;
     send: (prompt?: string) => Promise<void>;
+    studyTopic: () => Promise<void>;
     clear: () => void;
     cancel: () => void;
     getConversationRevision: () => number;
@@ -430,7 +431,7 @@ export function AtlasAIProvider({ children, role }: { children: ReactNode; role:
         stopListening();
     }, [pathname, stopSpeaking, stopListening]);
 
-    const send = async (prompt?: string) => {
+    const send = async (prompt?: string, topicStudy = false) => {
         const text = (prompt ?? draft).trim();
         if (busyRef.current || (!text && !attachment)) return;
         if (!userRef.current || readUser()?.id !== userRef.current.id) {
@@ -440,11 +441,17 @@ export function AtlasAIProvider({ children, role }: { children: ReactNode; role:
         if (selectedStudentId !== chatScopeRef.current.studentId || selectedTopicId !== chatScopeRef.current.topicId
             || selectedGradeId !== chatScopeRef.current.gradeId || selectedSubjectId !== chatScopeRef.current.subjectId) return;
         if (role === "PARENT" && (!selectedStudentId || chatStudentsLoading || chatStudentsError)) { setError(chatStudentsError || "Eğitim sohbeti için önce öğrencini seç."); return; }
+        if (topicStudy && (role !== "STUDENT" || chatTopicsLoading || chatTopicsError || !selectedGradeId || !selectedSubjectId || !selectedTopicId
+            || !chatTopics.some(topic => topic.id === selectedTopicId && topic.gradeId === selectedGradeId && topic.subjectId === selectedSubjectId))) {
+            setError("Konuyu çalışmak için kendi sınıfından bir ders ve onaylı konu seç."); return;
+        }
         if (text.length > 4000) { setError("Sorunu 4.000 karakterden kısa tutabilir misin?"); return; }
-        if (mode === "image" && !status?.imageGeneration) { setError("Görsel oluşturma şu anda kullanılamıyor. Bağlantıyı yenileyebilir veya sorun üzerinde sohbetle ilerleyebilirsin."); return; }
-        if (mode === "image" && (chatTopicsLoading || chatTopicsError || !chatTopics.some(topic => !selectedSubjectId || topic.subjectId === selectedSubjectId && topic.gradeId === selectedGradeId))) { setError("Görsel üretimi için seçili dersin güncel müfredat onayı gerekir."); return; }
-        if (attachment && !status?.vision) { setError("Görselli soru çözümü şu an kullanılamıyor. Soruyu yazarak gönderebilirsin."); return; }
-        if (prompt !== undefined) setDraft(prompt);
+        const requestMode = topicStudy ? "chat" : mode;
+        if (!topicStudy && mode === "image" && !status?.imageGeneration) { setError("Görsel oluşturma şu anda kullanılamıyor. Bağlantıyı yenileyebilir veya sorun üzerinde sohbetle ilerleyebilirsin."); return; }
+        if (!topicStudy && mode === "image" && (chatTopicsLoading || chatTopicsError || !chatTopics.some(topic => !selectedSubjectId || topic.subjectId === selectedSubjectId && topic.gradeId === selectedGradeId))) { setError("Görsel üretimi için seçili dersin güncel müfredat onayı gerekir."); return; }
+        if (!topicStudy && attachment && !status?.vision) { setError("Görselli soru çözümü şu an kullanılamıyor. Soruyu yazarak gönderebilirsin."); return; }
+        if (topicStudy) setMode("chat");
+        else if (prompt !== undefined) setDraft(prompt);
         stopListening();
         stopSpeaking();
         const playbackRevision = playbackEpoch.current;
@@ -456,8 +463,8 @@ export function AtlasAIProvider({ children, role }: { children: ReactNode; role:
         chatAbortRef.current = controller;
         const currentUserId = userRef.current.id;
         const requestScopeKey = chatScopeRef.current.key;
-        const currentImage = attachment;
-        const history = messages.slice(-12);
+        const currentImage = topicStudy ? null : attachment;
+        const history = topicStudy ? [] : messages.slice(-12);
         const lastImageIndex = !currentImage ? history.findLastIndex((message) => message.role === "user" && message.image) : -1;
         const imagePrompt = mode === "image" ? "Bu fotoğraftaki soruyu ve verilenleri doğru yansıtan, çözümü adım adım açıklayan Türkçe bir eğitim görseli oluştur." : "Bu görseldeki soruyu adım adım açıklar mısın?";
         const userMessage: AtlasMessage = { id: `${Date.now()}-user`, role: "user", content: text || imagePrompt, ...(currentImage ? { image: currentImage, hasImage: true } : {}) };
@@ -465,15 +472,25 @@ export function AtlasAIProvider({ children, role }: { children: ReactNode; role:
         try {
             const response = await apiPost("/atlas-ai/chat", {
                 message: userMessage.content,
-                mode,
+                mode: requestMode,
                 ...(selectedStudentId ? { studentId: selectedStudentId } : {}),
                 ...(selectedTopicId ? { topicId: selectedTopicId } : {}),
                 ...(selectedGradeId && selectedSubjectId ? { gradeId: selectedGradeId, subjectId: selectedSubjectId } : {}),
-                history: history.map(({ role: messageRole, content, image }, index) => ({ role: messageRole, content: content.slice(0, 4000), ...(index === lastImageIndex && image ? { image } : {}) })),
+                ...(!topicStudy ? { history: history.map(({ role: messageRole, content, image }, index) => ({ role: messageRole, content: content.slice(0, 4000), ...(index === lastImageIndex && image ? { image } : {}) })) } : {}),
                 ...(currentImage ? { image: currentImage } : {}),
-            }, { timeout: mode === "image" ? 420000 : 300000, retries: 0, signal: controller.signal });
+            }, { timeout: requestMode === "image" ? 420000 : 300000, retries: 0, signal: controller.signal });
             const data = await response.json().catch(() => ({}));
             if (!response.ok) {
+                const budgetLimit = response.status === 429 && data.code === "ATLAS_AI_BUDGET_LIMIT";
+                const unavailable = response.status === 503 && ["ATLAS_AI_PROVIDER_UNAVAILABLE", "ATLAS_AI_BUDGET_UNAVAILABLE"].includes(data.code);
+                if (budgetLimit || unavailable) {
+                    const message = role === "STUDENT"
+                        ? "Sohbet ve görsel yanıtları şu anda kullanılamıyor. Yukarıdan onaylı bir konu seçip “Konuyu çalış” ile kayıtlı kaynak metnini inceleyebilirsin. Yazdığın soru burada duruyor."
+                        : "Sohbet ve görsel yanıtları şu anda kullanılamıyor. Gelişim kayıtlarını ve mevcut çalışma planlarını inceleyebilir, daha sonra yeniden deneyebilirsin.";
+                    if (!controller.signal.aborted && requestRef.current === requestId && readUser()?.id === currentUserId && chatScopeRef.current.key === requestScopeKey)
+                        setStatus(previous => previous ? { ...previous, available: false, vision: false, imageGeneration: false, materialGeneration: false, connectionFailed: false, message } : null);
+                    throw new Error(message);
+                }
                 const fallback = response.status === 429 ? "Biraz yoğunluk var. Sorun burada duruyor; kısa bir süre sonra tekrar gönderebilirsin." : "Yanıtı getiremedim. Sorun burada duruyor; tekrar deneyebilirsin.";
                 const message = typeof data.message === "string" ? data.message : fallback;
                 throw new Error(!["ADMIN", "SUPERADMIN"].includes(role) && /OpenAI|API.?key|anahtar|sağlayıcı/i.test(message) ? fallback : message);
@@ -489,8 +506,7 @@ export function AtlasAIProvider({ children, role }: { children: ReactNode; role:
                 answer.generatedImage = { dataUrl: data.generatedImage.dataUrl, alt: typeof data.generatedImage.alt === "string" ? data.generatedImage.alt.slice(0, 500) : "AtlasAI ile oluşturulan eğitim görseli" };
             }
             setMessages((previous) => [...previous, userMessage, answer].slice(-MAX_MESSAGES));
-            setDraft("");
-            setAttachment(null);
+            if (!topicStudy) { setDraft(""); setAttachment(null); }
             setReplyAnimating(true);
             if (replyAnimationTimer.current) clearTimeout(replyAnimationTimer.current);
             replyAnimationTimer.current = setTimeout(() => setReplyAnimating(false), 4500);
@@ -578,7 +594,7 @@ export function AtlasAIProvider({ children, role }: { children: ReactNode; role:
     const studentSelectionRequired = role === "PARENT" && (!selectedStudentId || chatStudentsLoading || !!chatStudentsError);
     const educationReady = !studentSelectionRequired && !chatTopicsLoading && !chatTopicsError && chatTopics.some(topic => !selectedSubjectId || topic.subjectId === selectedSubjectId && topic.gradeId === selectedGradeId);
 
-    return <AtlasContext.Provider value={{ role, name: user?.firstName || "", accountId: user?.id || null, chatStudents, chatStudentsLoading, chatStudentsError, selectedStudentId, selectChatStudent, refreshChatStudents, chatTopics, chatTopicsLoading, chatTopicsError, chatScope, selectedGradeId, selectedSubjectId, selectChatCourse, selectedTopicId, selectChatTopic, refreshChatTopics, studentSelectionRequired, educationReady, conversationScopeKey: user ? conversationKey(user.id, selectedStudentId, selectedTopicId, selectedGradeId, selectedSubjectId) : "", mode, setMode: (next) => { setMode(next); setError(null); }, prepareQuestionImage, messages, draft, setDraft, attachment, setAttachment, loading, pending, error, setError, status, refreshStatus, send, clear, cancel, getConversationRevision: () => requestRef.current, open, setOpen: (next) => { visibleRef.current = next || pathname.endsWith("/atlas-ai"); setDialogState({ pathname, open: next }); }, voiceEnabled, toggleVoice: () => { voiceRef.current = !voiceRef.current; setVoiceEnabled(voiceRef.current); if (!voiceRef.current) stopSpeaking(); }, speechSupported, recognitionSupported, listening, toggleListening, stopListening, speaking, replyAnimating, speak, stopSpeaking }}>
+    return <AtlasContext.Provider value={{ role, name: user?.firstName || "", accountId: user?.id || null, chatStudents, chatStudentsLoading, chatStudentsError, selectedStudentId, selectChatStudent, refreshChatStudents, chatTopics, chatTopicsLoading, chatTopicsError, chatScope, selectedGradeId, selectedSubjectId, selectChatCourse, selectedTopicId, selectChatTopic, refreshChatTopics, studentSelectionRequired, educationReady, conversationScopeKey: user ? conversationKey(user.id, selectedStudentId, selectedTopicId, selectedGradeId, selectedSubjectId) : "", mode, setMode: (next) => { setMode(next); setError(null); }, prepareQuestionImage, messages, draft, setDraft, attachment, setAttachment, loading, pending, error, setError, status, refreshStatus, send, studyTopic: () => send("Konuyu çalış", true), clear, cancel, getConversationRevision: () => requestRef.current, open, setOpen: (next) => { visibleRef.current = next || pathname.endsWith("/atlas-ai"); setDialogState({ pathname, open: next }); }, voiceEnabled, toggleVoice: () => { voiceRef.current = !voiceRef.current; setVoiceEnabled(voiceRef.current); if (!voiceRef.current) stopSpeaking(); }, speechSupported, recognitionSupported, listening, toggleListening, stopListening, speaking, replyAnimating, speak, stopSpeaking }}>
         {children}
         <AtlasAILauncher />
     </AtlasContext.Provider>;

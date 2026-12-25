@@ -310,6 +310,19 @@ async function main() {
     const status = (await call('get', '/atlas-ai/status', 'paid')).body;
     assert.equal(status.available, false); assert.equal(status.openaiConfigured, false); assert.equal(status.curriculumEnforced, true);
     const budget = await ai.budgetStatus();
+    const study = await call('post', '/atlas-ai/chat', 'paid', {
+        message: 'Konuyu çalış', ...ownSelection, topicId: String(ownTopic._id),
+    }, 201);
+    assert.ok(study.body.reply.includes(fixture.outcomes[0].code));
+    assert.ok(study.body.reply.includes(fixture.outcomes[0].text));
+    assert.ok(study.body.reply.includes(fixture.sourceUrl));
+    await call('post', '/atlas-ai/chat', 'paid', { message: 'Konuyu çalış', ...ownSelection, topicId: String(parallelTopic._id) }, 403);
+    checked('a student can study their reviewed topic with zero budget while parallel topics remain inaccessible');
+    await call('post', '/atlas-ai/connection-check', null, {}, 401);
+    await call('post', '/atlas-ai/connection-check', 'paid', {}, 403);
+    const connectionTest = await call('post', '/atlas-ai/connection-check', 'admin', {}, 201);
+    assert.deepEqual(connectionTest.body, { state: 'unconfigured' });
+    checked('only active admins can check provider access, with no request when disabled');
     assert.equal(budget.state, 'disabled'); assert.equal(budget.requests, 0); assert.equal(budget.accountedUsd, 0);
     assert.equal(await connection.db.collection('atlas_openai_budget').countDocuments(), 0);
     assert.equal(outgoing, 0);

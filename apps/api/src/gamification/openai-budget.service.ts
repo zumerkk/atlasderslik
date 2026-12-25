@@ -19,9 +19,12 @@ type Ledger = {
 export class OpenAiBudgetException extends HttpException {
   constructor(reason: 'limit' | 'unavailable') {
     super(
-      reason === 'limit'
-        ? 'AtlasAI kullanım bütçesi veya 30 günlük süre doldu. Yönetici kullanım durumunu kontrol edebilir.'
-        : 'AtlasAI bütçe kontrolü şu anda kullanılamıyor. Biraz sonra tekrar deneyin.',
+      {
+        code: reason === 'limit' ? 'ATLAS_AI_BUDGET_LIMIT' : 'ATLAS_AI_BUDGET_UNAVAILABLE',
+        message: reason === 'limit'
+          ? 'AtlasAI kullanım bütçesi veya 30 günlük süre doldu. Yönetici kullanım durumunu kontrol edebilir.'
+          : 'AtlasAI bütçe kontrolü şu anda kullanılamıyor. Biraz sonra tekrar deneyin.',
+      },
       reason === 'limit' ? 429 : 503,
     );
   }
@@ -77,9 +80,9 @@ export class OpenAiBudgetService {
     }
   }
 
-  /** Reconcile one confirmed text response; unknown usage retains the full reserve. */
+  /** Reconcile confirmed usage, including zero on HTTP401; unknown usage retains the full reserve. */
   async settle(reserved: number, measured: number) {
-    if (!Number.isSafeInteger(reserved) || !Number.isSafeInteger(measured) || reserved < 1 || measured < 1) return;
+    if (!Number.isSafeInteger(reserved) || !Number.isSafeInteger(measured) || reserved < 1 || measured < 0) return;
     const difference = measured - reserved;
     if (!difference) return;
     try {

@@ -1,4 +1,5 @@
 import { ConfigService } from '@nestjs/config';
+import { Logger } from '@nestjs/common';
 import { AiService } from './ai.service';
 import { OpenAiBudgetException, OpenAiBudgetService } from './openai-budget.service';
 
@@ -22,6 +23,41 @@ describe('AI provider boundary', () => {
         budget.settle.mockReset().mockResolvedValue(undefined);
     });
     afterEach(() => { global.fetch = originalFetch; });
+
+    it('checks chat and review model metadata without learner input, inference or budget writes', async () => {
+        const service = create({ OPENAI_API_KEY: 'fixture-key' });
+        fetchMock.mockImplementation(async (url: string) => ({
+            ok: true, status: 200, json: async () => ({ id: url.split('/').at(-1) }),
+        }));
+        await expect(service.checkModelAccess()).resolves.toEqual({ state: 'models-visible' });
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        for (const [url, opts] of fetchMock.mock.calls) {
+            expect(url).toMatch(/^https:\/\/api\.openai\.com\/v1\/models\/[a-z0-9-]+$/);
+            expect(opts).toMatchObject({ method: 'GET', redirect: 'error', cache: 'no-store' });
+            expect(opts.body).toBeUndefined();
+        }
+        expect(service.openAiAuthState).toBe('unverified');
+        expect(budget.reserve).not.toHaveBeenCalled();
+        expect(budget.settle).not.toHaveBeenCalled();
+    });
+
+    it.each([[401, 'rejected'], [403, 'access-denied'], [404, 'access-denied'], [429, 'rate-limited'], [503, 'unreachable']])(
+        'returns only a bounded reason for model probe HTTP %s', async (status, state) => {
+            const service = create({ OPENAI_API_KEY: 'private-test-key' });
+            fetchMock.mockResolvedValue({ status, ok: false, json: async () => ({ error: 'PRIVATE_BODY' }) });
+            await expect(service.checkModelAccess()).resolves.toEqual({ state });
+            expect(service.openAiAuthState).toBe('unverified');
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+            expect(budget.reserve).not.toHaveBeenCalled();
+        });
+
+    it('disables probes when access is paused and rejects unpriced review models before any network request', async () => {
+        await expect(create({ NODE_ENV: 'production', ATLAS_OPENAI_ENABLED: 'false', OPENAI_API_KEY: 'fixture-key' }).checkModelAccess())
+            .resolves.toEqual({ state: 'unconfigured' });
+        await expect(create({ OPENAI_API_KEY: 'fixture-key', OPENAI_REVIEW_MODEL: 'unknown' }).checkModelAccess())
+            .resolves.toEqual({ state: 'invalid-model' });
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
 
     it('reports unavailable and makes no request without credentials', async () => {
         const service = create();
@@ -276,6 +312,105 @@ describe('AI provider boundary', () => {
         expect(await service.chat(prompt)).toBeNull();
         expect(budget.reserve).toHaveBeenCalledTimes(2);
         expect(budget.settle).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['text', 'structured', 'image'] as const)(
+        'releases only the confirmed HTTP401 %s reservation without reading private error bodies', async operation => {
+            const json = jest.fn().mockRejectedValue(new Error('PRIVATE_PROVIDER_BODY'));
+            fetchMock.mockResolvedValue({ ok: false, status: 401, json });
+            const warning = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+            try {
+                const service = create({ OPENAI_API_KEY: 'PRIVATE_TEST_KEY' });
+                expect(service.openAiAuthState).toBe('unverified');
+                const result = operation === 'text' ? await service.chat(prompt)
+                    : operation === 'structured' ? await service.chatStructured(prompt, {}, 'fixture')
+                        : await service.generateImage(prompt);
+                expect(result).toBeNull();
+                expect(fetchMock).toHaveBeenCalledTimes(1);
+                expect(budget.reserve).toHaveBeenCalledTimes(1);
+                const reserved = budget.reserve.mock.calls[0][0] as number;
+                expect(reserved).toBeGreaterThan(operation === 'image' ? 300_000 : 0);
+                expect(budget.settle).toHaveBeenCalledTimes(1);
+                expect(budget.settle).toHaveBeenCalledWith(reserved, 0);
+                expect(service.openAiAuthState).toBe('rejected');
+                expect(json).not.toHaveBeenCalled();
+                expect(warning).toHaveBeenCalledWith({ event: 'OPENAI_AUTHENTICATION_REJECTED',
+                    operation: 'responses', status: 401, action: 'CHECK_OPENAI_CREDENTIALS_AND_ACCESS' });
+                expect(JSON.stringify(warning.mock.calls)).not.toMatch(/PRIVATE_/);
+            } finally { warning.mockRestore(); }
+        },
+    );
+
+    it('releases HTTP401 audio cost and keeps the rejection nonretryable without changing chat authentication', async () => {
+        fetchMock.mockResolvedValue({ ok: false, status: 401 });
+        const service = create({ OPENAI_API_KEY: 'fixture-key' });
+        await expect(service.transcribeAudio(new Uint8Array([1, 2, 3]), 61)).rejects.toMatchObject({ retryable: false });
+        expect(budget.reserve).toHaveBeenCalledWith(35_000);
+        expect(budget.settle).toHaveBeenCalledTimes(1);
+        expect(budget.settle).toHaveBeenCalledWith(35_000, 0);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(service.openAiAuthState).toBe('unverified');
+    });
+
+    it.each([400, 403, 404, 408, 429, 500, 503])(
+        'keeps reservations and unverified authentication for other HTTP errors (%s)', async status => {
+            fetchMock.mockResolvedValue({ ok: false, status });
+            const service = create({ OPENAI_API_KEY: 'fixture-key' });
+            await expect(service.chatStructured(prompt, {}, 'fixture')).resolves.toBeNull();
+            await expect(service.transcribeAudio(new Uint8Array([1, 2, 3]), 25))
+                .rejects.toMatchObject({ retryable: status === 408 || status >= 500 });
+            expect(fetchMock).toHaveBeenCalledTimes(2);
+            expect(budget.reserve).toHaveBeenCalledTimes(2);
+            expect(budget.settle).not.toHaveBeenCalled();
+            expect(service.openAiAuthState).toBe('unverified');
+        },
+    );
+
+    it('does not treat a thrown timeout or error claiming status401 as a confirmed authentication rejection', async () => {
+        fetchMock.mockRejectedValue(Object.assign(new Error('timeout'), { status: 401 }));
+        const service = create({ OPENAI_API_KEY: 'fixture-key' });
+        await expect(service.chat(prompt)).resolves.toBeNull();
+        await expect(service.transcribeAudio(new Uint8Array([1, 2, 3]), 25)).rejects.toMatchObject({ retryable: true });
+        expect(budget.reserve).toHaveBeenCalledTimes(2);
+        expect(budget.settle).not.toHaveBeenCalled();
+        expect(service.openAiAuthState).toBe('unverified');
+    });
+
+    it('tracks only actual Responses authentication in this instance, independently from audio and budget state', async () => {
+        const service = create({ OPENAI_API_KEY: 'fixture-key' });
+        expect(service.isOpenAiConfigured).toBe(true);
+        expect(service.openAiAuthState).toBe('unverified');
+        fetchMock.mockResolvedValueOnce({ ok: false, status: 401 });
+        await service.chat(prompt);
+        expect(service.openAiAuthState).toBe('rejected');
+        fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ text: 'Ders anlatımı' }) });
+        await service.transcribeAudio(new Uint8Array([1, 2, 3]), 25);
+        expect(service.openAiAuthState).toBe('rejected');
+        fetchMock.mockResolvedValueOnce(completed());
+        await service.chat(prompt);
+        expect(service.openAiAuthState).toBe('verified');
+        fetchMock.mockResolvedValueOnce({ ok: false, status: 401 });
+        await expect(service.transcribeAudio(new Uint8Array([1, 2, 3]), 25)).rejects.toMatchObject({ retryable: false });
+        expect(service.openAiAuthState).toBe('verified');
+        fetchMock.mockRejectedValueOnce(new Error('timeout'));
+        await service.chat(prompt);
+        expect(service.openAiAuthState).toBe('verified');
+        expect(create({ OPENAI_API_KEY: 'fixture-key' }).openAiAuthState).toBe('unverified');
+    });
+
+    it('does not infer authentication from alternate providers, a closed gate or a denied budget reservation', async () => {
+        fetchMock.mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: 'fixture' } }] }) });
+        const alternate = create({ GROQ_API_KEY: 'fixture-key' });
+        await alternate.chat(prompt);
+        expect(alternate.openAiAuthState).toBe('unverified');
+        const disabled = create({ NODE_ENV: 'production', OPENAI_API_KEY: 'fixture-key' });
+        await disabled.chat(prompt);
+        expect(disabled.openAiAuthState).toBe('unverified');
+        budget.reserve.mockRejectedValueOnce(new OpenAiBudgetException('limit'));
+        const denied = create({ OPENAI_API_KEY: 'fixture-key' });
+        await expect(denied.chat(prompt)).rejects.toBeInstanceOf(OpenAiBudgetException);
+        expect(denied.openAiAuthState).toBe('unverified');
+        expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
     it('uses the private transcription route only after reservation and rejects unsupported paid models', async () => {

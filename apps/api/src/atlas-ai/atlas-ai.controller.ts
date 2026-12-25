@@ -32,8 +32,15 @@ export class AtlasAiController {
   constructor(private readonly atlas: AtlasAiService) {}
 
   @Get('status')
+  @Header('Cache-Control', 'private, no-store')
   status(@Req() request: { user: { userId: string } }) {
     return this.atlas.status(request.user.userId);
+  }
+
+  @Post('connection-check')
+  @Header('Cache-Control', 'private, no-store')
+  checkConnection(@Req() request: { user: { userId: string } }) {
+    return this.atlas.checkConnection(request.user.userId);
   }
 
   @Get('budget')

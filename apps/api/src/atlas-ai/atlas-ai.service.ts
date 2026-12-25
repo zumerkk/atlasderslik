@@ -58,6 +58,7 @@ import { AtlasCurriculumService, AtlasCurriculumScope, AtlasPlanningScope, atlas
 import { ATLAS_DIAGRAM_FACTORY, assertAtlasOutputReview, atlasReviewedTopics } from './atlas-ai.output-review';
 import type { AtlasDiagramFactory } from './atlas-ai.output-review';
 import { atlasFixedGreeting } from './atlas-ai.greeting';
+import { atlasStudyCard } from './atlas-ai.study-card';
 
 type Action = { label: string; href: string };
 const ACTIONS: Partial<Record<UserRole, Action[]>> = {
@@ -162,10 +163,11 @@ export class AtlasAiService {
   }
 
   async status(userId: string) {
-    await this.actor(userId);
+    const actor = await this.actor(userId);
     const openaiConfigured = this.ai.isOpenAiConfigured;
     const budget = openaiConfigured ? await this.ai.budgetStatus().catch(() => null) : null;
-    const available = openaiConfigured && (budget?.state === 'active' || budget?.state === 'not-started');
+    const available = openaiConfigured && this.ai.openAiAuthState !== 'rejected'
+      && (budget?.state === 'active' || budget?.state === 'not-started');
     return {
       available,
       openaiConfigured,
@@ -173,20 +175,21 @@ export class AtlasAiService {
       materialGeneration: available,
       vision: available && this.ai.supportsImages,
       imageGeneration: available && this.ai.supportsImageGeneration,
-      message: !openaiConfigured
-        ? 'AtlasAI için yönetici OpenAI anahtarını sunucuya bağlamalı ve güncel resmî müfredatı onaylamalı.'
-        : available
-          ? 'OpenAI bağlantısı yapılandırıldı. Ders içeriği için sınıfına ait güncel ve onaylı müfredat gerekir.'
-          : 'AtlasAI yeni içerik üretimine kapalı. Yönetici kullanım durumunu kontrol edebilir; gelişim ölçümleri kullanılabilir.',
+      message: available
+        ? 'Ders soruların için sınıfına ait onaylı bir konu seçebilirsin.'
+        : 'Yeni yanıt üretimi şu anda kapalı. Kurum yöneticin bağlantıyı ve kullanım süresini kontrol edebilir.',
       capabilities: [
-        'Soru çözümü',
-        'Çalışma planı',
-        'Takvim ayına göre gelişim analizi',
-        'Konu eksiğine göre kişisel haftalık plan',
-        'Hesabına özel durum özeti',
-        'Sayfalara yönlendirme',
-        'Onaylı müfredata göre PDF materyal',
-        'Yüklenen ders videosunun müfredata uygun özeti',
+        ...(actor.role === UserRole.STUDENT ? ['Onaylı konudan çalışma kartı'] : []),
+        ...(available ? [
+          'Soru çözümü',
+          'Çalışma planı',
+          'Takvim ayına göre gelişim analizi',
+          'Konu eksiğine göre kişisel haftalık plan',
+          'Hesabına özel durum özeti',
+          'Sayfalara yönlendirme',
+          'Onaylı müfredata göre PDF materyal',
+          'Yüklenen ders videosunun müfredata uygun özeti',
+        ] : []),
       ],
     };
   }
@@ -195,7 +198,14 @@ export class AtlasAiService {
     const user = await this.actor(userId);
     if (![UserRole.ADMIN, UserRole.SUPERADMIN].includes(user.role as UserRole))
       throw new ForbiddenException('AtlasAI bütçesini yalnız yöneticiler görebilir.');
-    return this.ai.budgetStatus();
+    return { ...await this.ai.budgetStatus(), responseAuth: this.ai.openAiAuthState };
+  }
+
+  async checkConnection(userId: string) {
+    const user = await this.actor(userId);
+    if (![UserRole.ADMIN, UserRole.SUPERADMIN].includes(user.role as UserRole))
+      throw new ForbiddenException('Bağlantı denetimini yalnız yöneticiler çalıştırabilir.');
+    return this.ai.checkModelAccess();
   }
 
   async chat(
@@ -210,6 +220,24 @@ export class AtlasAiService {
     const user = await this.actor(userId);
     const greeting = atlasFixedGreeting(body);
     if (greeting) return { reply: greeting, actions: [], contextUpdatedAt: new Date().toISOString() };
+    if (body.message.normalize('NFKC').trim().toLocaleLowerCase('tr-TR') === 'konuyu çalış') {
+      if (user.role !== UserRole.STUDENT) throw new ForbiddenException('Bu çalışma kartını öğrenci hesabından açabilirsin.');
+      if ((body.mode !== undefined && body.mode !== 'chat') || body.image !== undefined
+        || (body.history !== undefined && (!Array.isArray(body.history) || body.history.length > 0))) {
+        throw new BadRequestException('Konu kartını görsel ve konuşma geçmişi olmadan, seçili konu için açmalısın.');
+      }
+      if (![body.gradeId, body.subjectId, body.topicId].every(value => typeof value === 'string' && Types.ObjectId.isValid(value))) {
+        throw new BadRequestException('Konu kartını açmak için sınıfını, dersini ve onaylı konunu seç.');
+      }
+      const scope = await this.curriculum.requireScope(userId, body.studentId, body.topicId, { gradeId: body.gradeId, subjectId: body.subjectId });
+      const topic = scope.topics.length === 1 ? scope.topics[0] : undefined;
+      if (!topic || topic.id !== body.topicId || topic.gradeId !== body.gradeId || topic.subjectId !== body.subjectId || !topic.outcomes.length) {
+        throw new ServiceUnavailableException('Seçili konu kartı doğrulanamadı. Konunu yeniden seç.');
+      }
+      const reply = atlasStudyCard(topic, scope.schoolYear);
+      if (!await this.curriculum.isCurrent(userId, scope)) throw new ServiceUnavailableException('Konu kartı açılırken müfredat onayı veya erişimin değişti. Konunu yeniden seç.');
+      return { reply, actions: [], contextUpdatedAt: new Date().toISOString() };
+    }
     this.ai.requireConfigured();
     if (!this.ai.isOpenAiConfigured) throw new ServiceUnavailableException('AtlasAI için OpenAI bağlantısı gerekir. Yönetici anahtarı sunucuya bağlamalı.');
     if (

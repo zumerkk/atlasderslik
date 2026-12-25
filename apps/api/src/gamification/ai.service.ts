@@ -32,6 +32,9 @@ type ProviderResponse = {
     usage?: { input_tokens?: number; output_tokens?: number };
 };
 
+export type OpenAiAuthState = 'unverified' | 'rejected' | 'verified';
+type OpenAiOperation = 'responses' | 'transcription';
+
 // Standard USD per million tokens (also micro-USD per token). Input
 // includes room for cache writes and a regional surcharge; don't assume
 // that tokens were cached. Keep this allowlist aligned with OpenAI pricing.
@@ -55,6 +58,7 @@ export class OpenAiTranscriptionException extends ServiceUnavailableException {
 @Injectable()
 export class AiService {
     private readonly logger = new Logger(AiService.name);
+    private observedOpenAiAuthState: OpenAiAuthState = 'unverified';
 
     constructor(
         private readonly config: ConfigService,
@@ -100,6 +104,52 @@ export class AiService {
 
     get isOpenAiConfigured(): boolean {
         return this.providers.some(provider => provider.name === 'openai' && OPENAI_RATES.has(provider.model));
+    }
+
+    /** Observed in this process only; configured credentials alone prove nothing. */
+    get openAiAuthState(): OpenAiAuthState {
+        return this.observedOpenAiAuthState;
+    }
+
+    /** Explicit admin check. Only model metadata is requested, including when the trial has ended. */
+    async checkModelAccess() {
+        const provider = this.providers.find(item => item.name === 'openai');
+        if (!provider) return { state: 'unconfigured' as const };
+        if (!OPENAI_RATES.has(provider.model)) return { state: 'invalid-model' as const };
+        try {
+            const models = new Set([provider.model, this.reviewModel]);
+            const signal = AbortSignal.timeout(8000);
+            for (const model of models) {
+                const response = await fetch('https://api.openai.com/v1/models/' + encodeURIComponent(model), {
+                    method: 'GET', headers: { Authorization: 'Bearer ' + provider.apiKey },
+                    signal, redirect: 'error', cache: 'no-store',
+                });
+                if (response.status === 401) return { state: 'rejected' as const };
+                if (response.status === 403 || response.status === 404) return { state: 'access-denied' as const };
+                if (response.status === 429) return { state: 'rate-limited' as const };
+                if (!response.ok) return { state: 'unreachable' as const };
+                const metadata = await response.json() as { id?: unknown };
+                if (metadata?.id !== model) return { state: 'unreachable' as const };
+            }
+            // Only a Responses call can verify generation permissions.
+            return { state: 'models-visible' as const };
+        } catch (error) {
+            return { state: error instanceof ServiceUnavailableException ? 'invalid-model' as const : 'unreachable' as const };
+        }
+    }
+
+    private recordOpenAiResponse(operation: OpenAiOperation, response: Response) {
+        // Audio has separate permissions and must neither verify nor reject chat access.
+        if (operation === 'responses') {
+            if (response.status === 401) this.observedOpenAiAuthState = 'rejected';
+            else if (response.ok) this.observedOpenAiAuthState = 'verified';
+        }
+        if (response.status === 401) {
+            this.logger.warn({
+                event: 'OPENAI_AUTHENTICATION_REJECTED', operation, status: 401,
+                action: 'CHECK_OPENAI_CREDENTIALS_AND_ACCESS',
+            });
+        }
     }
 
     /** Use a stronger independent reviewer without changing routine generation. */
@@ -226,7 +276,11 @@ export class AiService {
                 headers: { Authorization: `Bearer ${provider.apiKey}`, 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
             });
+            this.recordOpenAiResponse('responses', response);
             if (!response.ok) {
+                // Release only a confirmed authentication rejection, keeping
+                // its request count and original allowance window intact.
+                if (response.status === 401) await this.budget.settle(reserve, 0);
                 this.logger.warn(`OpenAI request failed (${response.status}).`);
                 return null;
             }
@@ -373,13 +427,16 @@ export class AiService {
         form.append('language', 'tr');
         form.append('response_format', 'json');
         // Conservative charge for each started minute; no retry can skip it.
-        await this.budget.reserve(Math.ceil(durationSeconds / 60) * 15_000 + 5000);
+        const reserve = Math.ceil(durationSeconds / 60) * 15_000 + 5000;
+        await this.budget.reserve(reserve);
         try {
             const response = await fetch(TRANSCRIPTION_URL, {
                 method: 'POST', redirect: 'error', signal: AbortSignal.timeout(120000),
                 headers: { Authorization: `Bearer ${provider.apiKey}` }, body: form,
             });
+            this.recordOpenAiResponse('transcription', response);
             if (!response.ok) {
+                if (response.status === 401) await this.budget.settle(reserve, 0);
                 this.logger.warn(`OpenAI transcription failed (${response.status}).`);
                 throw new OpenAiTranscriptionException(response.status === 408 || response.status >= 500);
             }
