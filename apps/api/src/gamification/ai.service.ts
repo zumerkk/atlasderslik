@@ -33,6 +33,29 @@ type ProviderResponse = {
 };
 
 export type OpenAiAuthState = 'unverified' | 'rejected' | 'verified';
+
+// A pasted header or .env line may have wrapped the complete key.
+function openAiCredential(value?: string) {
+    return value?.trim().replace(/^OPENAI_API_KEY\s*=\s*/i, '')
+        .replace(/^(['"])(sk-[\w-]+)\1$/, '$2').replace(/^Bearer\s+(?=sk-)/i, '');
+}
+
+// The provider's error message can contain parts of the credential.
+// Only map known codes from the explicit admin metadata check.
+async function modelAuthenticationFailure(response: Response) {
+    try {
+        const data = await response.json() as { error?: { code?: unknown } };
+        switch (data?.error?.code) {
+            case 'invalid_api_key': return { state: 'invalid-key' as const };
+            case 'ip_not_authorized':
+            case 'ip_not_allowed': return { state: 'ip-denied' as const };
+            case 'organization_deactivated':
+            case 'invalid_organization':
+            case 'organization_not_found': return { state: 'organization-denied' as const };
+        }
+    } catch { /* Missing or malformed JSON still indicates an authentication failure. */ }
+    return { state: 'rejected' as const };
+}
 type OpenAiOperation = 'responses' | 'transcription';
 
 // Standard USD per million tokens (also micro-USD per token). Input
@@ -74,7 +97,7 @@ export class AiService {
             {
                 name: 'openai',
                 url: RESPONSES_URL,
-                apiKey: this.config.get<string>('OPENAI_API_KEY'),
+                apiKey: openAiCredential(this.config.get<string>('OPENAI_API_KEY')),
                 model: this.config.get<string>('OPENAI_MODEL')?.trim() || 'gpt-6-luna',
                 timeoutMs: 60000,
                 vision: true,
@@ -115,6 +138,8 @@ export class AiService {
     async checkModelAccess() {
         const provider = this.providers.find(item => item.name === 'openai');
         if (!provider) return { state: 'unconfigured' as const };
+        if (/[\s"'…]|\.\.\.|^\$|^\{\{|^<|^OPENAI_API_KEY$/i.test(provider.apiKey))
+            return { state: 'key-format' as const };
         if (!OPENAI_RATES.has(provider.model)) return { state: 'invalid-model' as const };
         try {
             const models = new Set([provider.model, this.reviewModel]);
@@ -124,7 +149,7 @@ export class AiService {
                     method: 'GET', headers: { Authorization: 'Bearer ' + provider.apiKey },
                     signal, redirect: 'error', cache: 'no-store',
                 });
-                if (response.status === 401) return { state: 'rejected' as const };
+                if (response.status === 401) return modelAuthenticationFailure(response);
                 if (response.status === 403 || response.status === 404) return { state: 'access-denied' as const };
                 if (response.status === 429) return { state: 'rate-limited' as const };
                 if (!response.ok) return { state: 'unreachable' as const };

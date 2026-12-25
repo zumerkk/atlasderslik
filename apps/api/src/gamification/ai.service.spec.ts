@@ -51,6 +51,26 @@ describe('AI provider boundary', () => {
             expect(budget.reserve).not.toHaveBeenCalled();
         });
 
+    it.each([
+        ['invalid_api_key', 'invalid-key'], ['ip_not_authorized', 'ip-denied'],
+        ['organization_deactivated', 'organization-denied'], ['unexpected', 'rejected'],
+    ])('maps only known model check error codes (%s) without returning private fields', async (code, state) => {
+        fetchMock.mockResolvedValue({ status: 401, json: async () => ({ error: { code, message: 'PRIVATE' } }) });
+        await expect(create({ OPENAI_API_KEY: 'fixture-key' }).checkModelAccess()).resolves.toEqual({ state });
+        expect(budget.reserve).not.toHaveBeenCalled();
+    });
+
+    it('rejects a truncated key before sending any request', async () => {
+        await expect(create({ OPENAI_API_KEY: 'sk-abc...xyz' }).checkModelAccess()).resolves.toEqual({ state: 'key-format' });
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each(['Bearer sk-fixture', 'OPENAI_API_KEY="sk-fixture"'])('uses one authorization scheme for a pasted credential (%s)', async value => {
+        fetchMock.mockResolvedValue({ status: 401, json: async () => null });
+        await create({ OPENAI_API_KEY: value }).checkModelAccess();
+        expect(fetchMock.mock.calls[0][1].headers.Authorization).toEqual('Bearer sk-fixture');
+    });
+
     it('disables probes when access is paused and rejects unpriced review models before any network request', async () => {
         await expect(create({ NODE_ENV: 'production', ATLAS_OPENAI_ENABLED: 'false', OPENAI_API_KEY: 'fixture-key' }).checkModelAccess())
             .resolves.toEqual({ state: 'unconfigured' });
